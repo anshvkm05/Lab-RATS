@@ -592,11 +592,15 @@ public class AcousticsModule extends BaseModule {
     private static volatile long lastChunkReadTime = 0;
     private static Thread liveRecorderThread = null;
 
-    private Response stopLiveAudioEngine() {
+    public static void stopLiveCaptureFromExternal() {
         synchronized (rollingLock) {
             liveRecordingActive = false;
             rollingLock.notifyAll();
         }
+    }
+
+    private Response stopLiveAudioEngine() {
+        stopLiveCaptureFromExternal();
         return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
     }
 
@@ -741,7 +745,7 @@ public class AcousticsModule extends BaseModule {
             synchronized (rollingLock) {
                 long deadline = System.currentTimeMillis() + 250;
                 while (liveRecordingActive) {
-                    long minTarget = (requestedCursor > 0) ? (requestedCursor + 1280) : 3200;
+                    long minTarget = (requestedCursor > 0) ? (requestedCursor + 4800) : 4800;
                     if (totalBytesWritten >= minTarget) {
                         break;
                     }
@@ -792,10 +796,10 @@ public class AcousticsModule extends BaseModule {
                 }
             }
 
-            // Apply 2x gain boost with 16-bit saturation
+            // Apply gentle 1.5x gain boost with 16-bit saturation (avoids harsh clipping)
             for (int i = 0; i < pcmSnapshot.length; i += 2) {
                 short sample = (short) ((pcmSnapshot[i] & 0xFF) | (pcmSnapshot[i + 1] << 8));
-                int boosted = sample * 2;
+                int boosted = (sample * 3) / 2;
                 if (boosted > 32767) boosted = 32767;
                 else if (boosted < -32768) boosted = -32768;
                 pcmSnapshot[i] = (byte) (boosted & 0xFF);

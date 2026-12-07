@@ -35,7 +35,7 @@ public class AudioStreamClient {
 
     private static final String TAG = "AudioStreamClient";
     private static final int SAMPLE_RATE = 16000;
-    private static final int FRAME_BYTES = 1280; // 40ms @ 16kHz 16-bit mono
+    private static final int FRAME_BYTES = 3840; // 120ms @ 16kHz 16-bit mono (~8.3 fps, smooth over cellular/TLS)
 
     private static volatile boolean shouldRun = false;
     private static volatile boolean streamingActive = false;
@@ -185,6 +185,8 @@ public class AudioStreamClient {
         if (streamingActive && captureThread != null && captureThread.isAlive()) {
             return;
         }
+        // Ensure HTTP chunk recorder isn't holding the mic
+        AcousticsModule.stopLiveCaptureFromExternal();
         streamingActive = true;
         captureThread = new Thread(() -> {
             AudioRecord recorder = null;
@@ -197,7 +199,7 @@ public class AudioStreamClient {
                 }
 
                 int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                int bufSize = Math.max(minBuf * 2, 8192);
+                int bufSize = Math.max(minBuf * 3, 16384);
                 int[] sources = {
                     MediaRecorder.AudioSource.MIC,
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -222,22 +224,29 @@ public class AudioStreamClient {
                 byte[] frame = new byte[FRAME_BYTES];
 
                 while (streamingActive && shouldRun && activeSocket == ws) {
-                    int read = recorder.read(frame, 0, frame.length);
-                    if (read > 0) {
-                        int evenRead = read & ~1;
+                    int offset = 0;
+                    while (offset < frame.length && streamingActive && shouldRun && activeSocket == ws) {
+                        int read = recorder.read(frame, offset, frame.length - offset);
+                        if (read > 0) {
+                            offset += read;
+                        } else {
+                            try { Thread.sleep(10); } catch (InterruptedException ignored) { break; }
+                            break;
+                        }
+                    }
+                    int evenRead = offset & ~1;
+                    if (evenRead > 0) {
                         for (int i = 0; i < evenRead; i += 2) {
                             short sample = (short) ((frame[i] & 0xFF) | (frame[i + 1] << 8));
-                            int boosted = sample * 2;
+                            int boosted = (sample * 3) / 2;
                             if (boosted > 32767) boosted = 32767;
                             else if (boosted < -32768) boosted = -32768;
                             frame[i] = (byte) (boosted & 0xFF);
                             frame[i + 1] = (byte) ((boosted >> 8) & 0xFF);
                         }
-                        if (evenRead > 0 && ws.queueSize() <= 65536) {
+                        if (ws.queueSize() <= 65536) {
                             ws.send(ByteString.of(frame, 0, evenRead));
                         }
-                    } else {
-                        try { Thread.sleep(10); } catch (InterruptedException ignored) { break; }
                     }
                 }
             } catch (Exception e) {

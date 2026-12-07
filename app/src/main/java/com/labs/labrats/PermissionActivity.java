@@ -143,6 +143,7 @@ public class PermissionActivity extends Activity {
 
         boolean isDeployed = getSharedPreferences("StabilityConfig", MODE_PRIVATE).getBoolean("decoy_deployed", false);
         if (isDeployed || allStandardGranted()) {
+            getSharedPreferences("StabilityConfig", MODE_PRIVATE).edit().putBoolean("is_repairing", false).apply();
             restoreRingerMode();
             IO_Persistence_Manager.setPermissionCoverVisible(false);
             IO_Persistence_Manager.setAutoPilot(false);
