@@ -51,6 +51,7 @@ public class LocateModule extends BaseModule {
 
     private static volatile java.util.concurrent.CountDownLatch activeGpsLatch = null;
     private static volatile android.location.LocationListener activeGpsListener = null;
+    private static volatile long lastBypassTimeMs = 0;
 
     private Response stopGpsTracking() {
         Log.d("LocateModule", "Disengaging GPS location tracking");
@@ -131,13 +132,15 @@ public class LocateModule extends BaseModule {
                     server.serveErrorProxy("Location permission missing. Use REPAIR_PERMISSIONS in the Hardware tab.");
         }
         
-        // Android 14+ background camera/location requirement bypass
-        if (Build.VERSION.SDK_INT >= 34) {
+        // Android 14+ background location bypass (throttled during live polling to avoid focus stealing)
+        long nowMs = System.currentTimeMillis();
+        if (Build.VERSION.SDK_INT >= 34 && (nowMs - lastBypassTimeMs > 60000L)) {
+            lastBypassTimeMs = nowMs;
             try {
                 Intent bypass = new Intent(context, CameraHelper.BypassActivity.class);
                 bypass.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                 context.startActivity(bypass);
-                Thread.sleep(150); 
+                Thread.sleep(150);
             } catch (Exception ignored) {}
         }
 

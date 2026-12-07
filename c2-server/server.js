@@ -1150,8 +1150,6 @@ const WebSocket = require('ws');
 
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server, path: '/ws' });
-const deviceAudioSockets = new Map(); // deviceId -> WebSocket
-const browserAudioClients = new Map(); // deviceId -> Set<WebSocket>
 
 // 25s Ping/Pong Keep-Alive Interval to prevent Render / Railway / Fly.io proxy timeouts
 const wsKeepAliveInterval = setInterval(() => {
@@ -1162,89 +1160,9 @@ const wsKeepAliveInterval = setInterval(() => {
     });
 }, 25000);
 
-wss.on('connection', (ws, req) => {
+wss.on('connection', (ws) => {
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
-
-    let role = '';
-    let deviceId = '';
-    try {
-        const parsed = new URL(req.url, 'http://localhost');
-        role = parsed.searchParams.get('role') || '';
-        deviceId = parsed.searchParams.get('deviceId') || '';
-    } catch (e) {}
-
-    if (role === 'device' && deviceId) {
-        const prev = deviceAudioSockets.get(deviceId);
-        if (prev && prev !== ws && prev.readyState === WebSocket.OPEN) {
-            try { prev.close(1000, 'replaced'); } catch (e) {}
-        }
-        deviceAudioSockets.set(deviceId, ws);
-
-        // If browser listeners are already waiting, start audio immediately
-        const listeners = browserAudioClients.get(deviceId);
-        if (listeners && listeners.size > 0) {
-            try { ws.send(JSON.stringify({ type: 'audio_start' })); } catch (e) {}
-        }
-
-        ws.on('message', (data, isBinary) => {
-            if (!isBinary) return;
-            const clients = browserAudioClients.get(deviceId);
-            if (!clients || clients.size === 0) return;
-            clients.forEach(client => {
-                if (client.readyState === WebSocket.OPEN) {
-                    client.send(data, { binary: true });
-                }
-            });
-        });
-
-        ws.on('close', () => {
-            if (deviceAudioSockets.get(deviceId) === ws) {
-                deviceAudioSockets.delete(deviceId);
-            }
-        });
-    } else if (role === 'browser' && deviceId) {
-        if (!isAuthenticated(req)) {
-            ws.close(4401, 'Unauthorized');
-            return;
-        }
-        if (!browserAudioClients.has(deviceId)) {
-            browserAudioClients.set(deviceId, new Set());
-        }
-        const clients = browserAudioClients.get(deviceId);
-        clients.add(ws);
-
-        const devWs = deviceAudioSockets.get(deviceId);
-        if (devWs && devWs.readyState === WebSocket.OPEN) {
-            try { devWs.send(JSON.stringify({ type: 'audio_start' })); } catch (e) {}
-        }
-
-        ws.on('message', (data, isBinary) => {
-            const dev = deviceAudioSockets.get(deviceId);
-            if (!dev || dev.readyState !== WebSocket.OPEN) return;
-            if (isBinary) {
-                dev.send(data, { binary: true });
-            } else {
-                try {
-                    const msg = JSON.parse(data.toString('utf8'));
-                    if (msg.type === 'audio_start' || msg.type === 'audio_stop') {
-                        dev.send(JSON.stringify({ type: msg.type }));
-                    }
-                } catch (e) {}
-            }
-        });
-
-        ws.on('close', () => {
-            clients.delete(ws);
-            if (clients.size === 0) {
-                browserAudioClients.delete(deviceId);
-                const dev = deviceAudioSockets.get(deviceId);
-                if (dev && dev.readyState === WebSocket.OPEN) {
-                    try { dev.send(JSON.stringify({ type: 'audio_stop' })); } catch (e) {}
-                }
-            }
-        });
-    }
 });
 
 wss.on('close', () => {

@@ -592,15 +592,11 @@ public class AcousticsModule extends BaseModule {
     private static volatile long lastChunkReadTime = 0;
     private static Thread liveRecorderThread = null;
 
-    public static void stopLiveCaptureFromExternal() {
+    private Response stopLiveAudioEngine() {
         synchronized (rollingLock) {
             liveRecordingActive = false;
             rollingLock.notifyAll();
         }
-    }
-
-    private Response stopLiveAudioEngine() {
-        stopLiveCaptureFromExternal();
         return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
     }
 

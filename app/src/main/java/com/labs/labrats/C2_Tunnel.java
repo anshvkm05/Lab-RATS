@@ -55,7 +55,6 @@ public class C2_Tunnel {
         lastPollSuccessTime = now;
 
         Context appContext = context.getApplicationContext();
-        AudioStreamClient.start(appContext);
 
         // Launch 3 parallel long-polling worker threads for instant multi-asset / audio proxying
         for (int i = 1; i <= 3; i++) {
@@ -231,6 +230,5 @@ public class C2_Tunnel {
 
     public static synchronized void stop() {
         isRunning = false;
-        AudioStreamClient.stop();
     }
 }
