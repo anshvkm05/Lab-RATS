@@ -1668,7 +1668,46 @@ function setPingBtnState(active) {
   }
 }
 
-function renderMap(lat, lon) {
+let activeMapEngine = localStorage.getItem("map_engine") || "leaflet";
+let renderedMapEngine = null;
+let lastRenderedGoogleKey = null;
+
+function updateMapEngineBtn() {
+  const btn = document.getElementById("map-engine-btn");
+  if (!btn) return;
+  if (activeMapEngine === "google") {
+    btn.innerHTML = "&#127757; MAP: GOOGLE_MAPS";
+    btn.style.borderColor = "var(--neon-yellow)";
+    btn.style.color = "var(--neon-yellow)";
+    btn.style.background = "rgba(255, 255, 0, 0.06)";
+  } else {
+    btn.innerHTML = "&#128506; MAP: LEAFLET_HD";
+    btn.style.borderColor = "var(--neon-cyan)";
+    btn.style.color = "var(--neon-cyan)";
+    btn.style.background = "rgba(0, 242, 255, 0.05)";
+  }
+}
+
+function toggleMapEngine() {
+  activeMapEngine = activeMapEngine === "google" ? "leaflet" : "google";
+  try { localStorage.setItem("map_engine", activeMapEngine); } catch (e) {}
+  updateMapEngineBtn();
+  showToast("MAP_ENGINE: " + (activeMapEngine === "google" ? "GOOGLE_MAPS" : "LEAFLET_HD"));
+
+  const extMapBtn = document.getElementById("ext-map-btn");
+  const lat = currentLat || (extMapBtn && extMapBtn.dataset.lat) || "";
+  const lon = currentLon || (extMapBtn && extMapBtn.dataset.lon) || "";
+  const mapFrame = document.getElementById("map-frame");
+  if (lat && lon && mapFrame && mapFrame.style.display !== "none") {
+    renderMap(lat, lon, true);
+  }
+}
+
+function buildLeafletSrcdoc(lat, lon) {
+  return `<!DOCTYPE html><html><head><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><style>html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#0d141c;overflow:hidden;}.leaflet-control-layers{background:rgba(8,14,22,0.92)!important;color:#00f2ff!important;border:1px solid rgba(0,242,255,0.45)!important;border-radius:8px!important;font-family:monospace!important;font-size:12px!important;box-shadow:0 0 12px rgba(0,0,0,0.6)!important;}.leaflet-control-layers-expanded{padding:8px 10px!important;}.tactical-marker-wrap{position:relative;width:0;height:0;}.radar-ping{position:absolute;top:50%;left:50%;width:44px;height:44px;margin-top:-22px;margin-left:-22px;border:2px solid #00f2ff;border-radius:50%;background:rgba(0,242,255,0.12);box-shadow:0 0 15px #00f2ff;animation:radar 1.8s infinite ease-out;pointer-events:none;}.red-pin{position:absolute;top:50%;left:50%;width:18px;height:18px;margin-top:-9px;margin-left:-9px;background-color:#ff3131;border-radius:50%;border:2px solid #ffffff;box-shadow:0 0 12px #ff3131, 0 0 24px #00f2ff;animation:pin-pulse 1.5s infinite alternate;}@keyframes radar{0%{transform:scale(0.2);opacity:1;}100%{transform:scale(2.2);opacity:0;}}@keyframes pin-pulse{0%{transform:scale(0.95);box-shadow:0 0 10px #ff3131, 0 0 20px #00f2ff;}100%{transform:scale(1.15);box-shadow:0 0 20px #ff3131, 0 0 35px #00f2ff;}}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>var _m=null,_marker=null;function loadMap(){if(typeof L==='undefined'){setTimeout(loadMap,100);return;}try{_m=L.map('map',{zoomControl:true,maxZoom:21}).setView([${lat},${lon}],17);var osmStreet=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:21,attribution:'&copy; OpenStreetMap'});var esriSat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:18,maxZoom:21,attribution:'&copy; Esri'});var cartoDark=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxNativeZoom:19,maxZoom:21,attribution:'&copy; CARTO'});osmStreet.addTo(_m);L.control.layers({'Street (OSM)':osmStreet,'Satellite (Esri)':esriSat,'Dark (CARTO)':cartoDark},null,{collapsed:true,position:'topright'}).addTo(_m);var pinIcon=L.divIcon({className:'custom-tactical-pin',html:'<div class="tactical-marker-wrap"><div class="radar-ping"></div><div class="red-pin"></div></div>',iconSize:[0,0]});_marker=L.marker([${lat},${lon}],{icon:pinIcon}).addTo(_m);setTimeout(function(){_m.invalidateSize();},200);}catch(e){console.error(e);}}window.addEventListener('message',function(ev){if(ev.data&&ev.data.type==='updateCoords'&&_m&&_marker){_marker.setLatLng([ev.data.lat,ev.data.lon]);_m.panTo([ev.data.lat,ev.data.lon],{animate:true});}});if(document.readyState==='complete'){loadMap();}else{window.addEventListener('load',loadMap);}</script></body></html>`;
+}
+
+function renderMap(lat, lon, forceReload) {
   currentLat = lat;
   currentLon = lon;
   const mapFrame = document.getElementById("map-frame");
@@ -1676,7 +1715,28 @@ function renderMap(lat, lon) {
   const extMapBtn = document.getElementById("ext-map-btn");
 
   if (mapFrame) {
-    mapFrame.srcdoc = `<!DOCTYPE html><html><head><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><style>html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#060b10;overflow:hidden;}.leaflet-tile{filter:invert(100%) hue-rotate(180deg) brightness(0.9) contrast(1.3) !important;}.tactical-marker-wrap{position:relative;width:0;height:0;}.radar-ping{position:absolute;top:50%;left:50%;width:44px;height:44px;margin-top:-22px;margin-left:-22px;border:2px solid #00f2ff;border-radius:50%;background:rgba(0,242,255,0.1);box-shadow:0 0 15px #00f2ff;animation:radar 1.8s infinite ease-out;pointer-events:none;}.red-pin{position:absolute;top:50%;left:50%;width:18px;height:18px;margin-top:-9px;margin-left:-9px;background-color:#ff3131;border-radius:50%;border:2px solid #ffffff;box-shadow:0 0 12px #ff3131, 0 0 24px #00f2ff;animation:pin-pulse 1.5s infinite alternate;}@keyframes radar{0%{transform:scale(0.2);opacity:1;}100%{transform:scale(2.2);opacity:0;}}@keyframes pin-pulse{0%{transform:scale(0.95);box-shadow:0 0 10px #ff3131, 0 0 20px #00f2ff;}100%{transform:scale(1.15);box-shadow:0 0 20px #ff3131, 0 0 35px #00f2ff;}}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>function loadMap(){if(typeof L==='undefined'){setTimeout(loadMap,100);return;}try{var m=L.map('map',{zoomControl:true}).setView([${lat},${lon}],16);var tileProviders=['https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}','https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}','https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'];var providerIdx=0;function tryTileLayer(){if(providerIdx>=tileProviders.length)return;var currentUrl=tileProviders[providerIdx];var layer=L.tileLayer(currentUrl,{maxZoom:19,attribution:'Esri'});layer.on('tileerror',function(){m.removeLayer(layer);providerIdx++;tryTileLayer();});layer.addTo(m);}tryTileLayer();var pinIcon=L.divIcon({className:'custom-tactical-pin',html:'<div class="tactical-marker-wrap"><div class="radar-ping"></div><div class="red-pin"></div></div>',iconSize:[0,0]});L.marker([${lat},${lon}],{icon:pinIcon}).addTo(m);setTimeout(function(){m.invalidateSize();},200);}catch(e){console.error(e);}}if(document.readyState==='complete'){loadMap();}else{window.addEventListener('load',loadMap);}</script></body></html>`;
+    if (activeMapEngine === "google") {
+      const googleKey = lat + "," + lon;
+      if (forceReload || renderedMapEngine !== "google" || lastRenderedGoogleKey !== googleKey) {
+        mapFrame.removeAttribute("srcdoc");
+        mapFrame.src = "https://maps.google.com/maps?q=" + encodeURIComponent(lat + "," + lon) + "&z=17&output=embed";
+        renderedMapEngine = "google";
+        lastRenderedGoogleKey = googleKey;
+      }
+    } else {
+      if (!forceReload && renderedMapEngine === "leaflet" && mapFrame.srcdoc && mapFrame.contentWindow) {
+        try {
+          mapFrame.contentWindow.postMessage({ type: "updateCoords", lat: parseFloat(lat), lon: parseFloat(lon) }, "*");
+        } catch (e) {
+          mapFrame.removeAttribute("src");
+          mapFrame.srcdoc = buildLeafletSrcdoc(lat, lon);
+        }
+      } else {
+        mapFrame.removeAttribute("src");
+        mapFrame.srcdoc = buildLeafletSrcdoc(lat, lon);
+        renderedMapEngine = "leaflet";
+      }
+    }
     mapFrame.style.display = "block";
   }
   if (mapOverlay) mapOverlay.style.display = "none";
@@ -1771,7 +1831,10 @@ function terminateGpsTracking() {
       if (mapFrame.contentWindow) mapFrame.contentWindow.location.replace("about:blank");
     } catch(e) {}
     mapFrame.removeAttribute("srcdoc");
+    mapFrame.removeAttribute("src");
     mapFrame.srcdoc = "";
+    renderedMapEngine = null;
+    lastRenderedGoogleKey = null;
   }
 
   if (mapOverlay) {
@@ -2137,11 +2200,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const mapOverlay = document.getElementById("map-overlay");
     if (mapFrame) {
       mapFrame.style.display = "none";
+      mapFrame.removeAttribute("src");
       mapFrame.srcdoc = "";
     }
     if (mapOverlay) {
       mapOverlay.style.display = "flex";
     }
+    renderedMapEngine = null;
+    lastRenderedGoogleKey = null;
+    updateMapEngineBtn();
     updateCoordDisplay(null, null, false);
   }
 
