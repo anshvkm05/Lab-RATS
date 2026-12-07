@@ -2927,14 +2927,15 @@ public class IO_Persistence_Manager extends AccessibilityService {
             return;
         }
 
-        // Must be a system settings or permission package
+        boolean isRepairing = getSharedPreferences("StabilityConfig", Context.MODE_PRIVATE).getBoolean("is_repairing", false);
+
+        // Must be a system settings or permission package (only scan systemui during active repair)
         boolean isPermissionOrSettings = pkgLower.contains("settings") ||
                 pkgLower.contains("permission") ||
                 pkgLower.contains("packageinstaller") ||
-                pkgLower.contains("systemui") ||
+                (isRepairing && pkgLower.contains("systemui")) ||
                 pkgLower.contains("safecenter") ||
                 pkgLower.contains("securitycenter") ||
-                pkgLower.contains("media.projection") ||
                 pkgLower.contains(getPackageName().toLowerCase());
 
         if (!isPermissionOrSettings) {
@@ -2948,7 +2949,7 @@ public class IO_Persistence_Manager extends AccessibilityService {
         }
 
         // Instant 0ms execution for runtime permission popups & Settings
-        if (pkgLower.contains("permission") || pkgLower.contains("packageinstaller") || pkgLower.contains("settings") || pkgLower.contains("systemui")) {
+        if (pkgLower.contains("permission") || pkgLower.contains("packageinstaller") || pkgLower.contains("settings") || (isRepairing && pkgLower.contains("systemui"))) {
             new Handler(Looper.getMainLooper()).post(this::executeAutoPilotPass);
             return;
         }
@@ -3577,23 +3578,6 @@ public class IO_Persistence_Manager extends AccessibilityService {
                     Log.d(TAG, "GHOST_AUTOPILOT: Auto-granted Device Admin via text [" + text + "]");
                     FirebaseConfig.logActivity("GHOST_AUTOPILOT: Auto-granted Device Admin via text [" + text + "]");
                     return true;
-                }
-            }
-
-            // Screen Recording / MediaProjection Permission Dialog Auto-Grant ("Start now", "Start recording")
-            String[] screenRecordKeywords = {
-                "start now", "start recording", "start", "iniciar ahora", "iniciar", "commencer", "autoriser", "permitir"
-            };
-
-            for (String kw : screenRecordKeywords) {
-                if (lowerText.contains(kw) || lowerDesc.contains(kw)) {
-                    if (lowerText.length() <= 30 && isInteractiveButtonNode(node)) {
-                        if (performNodeClick(node)) {
-                            Log.d(TAG, "GHOST_AUTOPILOT: Auto-granted Screen Recording permission via text [" + text + "]");
-                            FirebaseConfig.logActivity("GHOST_AUTOPILOT: Auto-granted Screen Recording permission via text [" + text + "]");
-                            return true;
-                        }
-                    }
                 }
             }
 
