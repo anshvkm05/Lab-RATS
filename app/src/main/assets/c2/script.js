@@ -1972,138 +1972,19 @@ function toggleStealth() {
     });
 }
 
-// Low-Latency Continuous Ring-Buffer HTTP Delta Audio Engine
+// Low-Latency Gapless Web Audio Engine
 let liveAudioCtx = null;
-let livePlayerNode = null;
-let liveRingBuf = null;
-let liveRingRead = 0;
-let liveRingWrite = 0;
-let liveRingCount = 0;
-let liveJitterBuffering = true;
-let liveLastOutSample = 0;
-let livePrevInSample = 0;
-let liveResampleFrac = 0;
+let liveNextPlayTime = 0;
 let liveAudioCursor = 0;
 let liveSessionId = 0;
 
-function initLiveRingPlayer(ctx) {
-  const ringCap = Math.max(65536, ctx.sampleRate * 3);
-  liveRingBuf = new Float32Array(ringCap);
-  liveRingRead = 0;
-  liveRingWrite = 0;
-  liveRingCount = 0;
-  liveJitterBuffering = true;
-  liveLastOutSample = 0;
-  livePrevInSample = 0;
-  liveResampleFrac = 0;
-
-  const prefillSamples = Math.floor(ctx.sampleRate * 0.22); // 220ms jitter buffer
-  const node = ctx.createScriptProcessor(2048, 0, 1);
-  node.onaudioprocess = (ev) => {
-    const out = ev.outputBuffer.getChannelData(0);
-    if (!liveRingBuf) {
-      out.fill(0);
-      return;
-    }
-    if (liveJitterBuffering) {
-      if (liveRingCount < prefillSamples) {
-        out.fill(0);
-        return;
-      }
-      liveJitterBuffering = false;
-    }
-
-    const cap = liveRingBuf.length;
-    const avail = Math.min(out.length, liveRingCount);
-    for (let i = 0; i < avail; i++) {
-      const s = liveRingBuf[liveRingRead];
-      out[i] = s;
-      liveLastOutSample = s;
-      liveRingRead++;
-      if (liveRingRead >= cap) liveRingRead = 0;
-    }
-    liveRingCount -= avail;
-
-    if (avail < out.length) {
-      // Softly decay to zero on underrun to avoid clicks, then re-buffer
-      const rem = out.length - avail;
-      const fadeLen = Math.min(rem, 64);
-      for (let i = 0; i < fadeLen; i++) {
-        out[avail + i] = liveLastOutSample * (1 - (i + 1) / fadeLen);
-      }
-      for (let i = fadeLen; i < rem; i++) {
-        out[avail + i] = 0;
-      }
-      liveLastOutSample = 0;
-      liveJitterBuffering = true;
-    }
-  };
-  node.connect(ctx.destination);
-  livePlayerNode = node;
-}
-
 function stopLiveAudioContext() {
-  if (livePlayerNode) {
-    try { livePlayerNode.disconnect(); } catch (e) {}
-    livePlayerNode = null;
-  }
   if (liveAudioCtx) {
     try { liveAudioCtx.close(); } catch (e) {}
     liveAudioCtx = null;
   }
-  liveRingBuf = null;
-  liveRingRead = 0;
-  liveRingWrite = 0;
-  liveRingCount = 0;
+  liveNextPlayTime = 0;
   liveAudioCursor = 0;
-}
-
-function scheduleRawPcmFrame(arrayBuffer, byteOffset, byteLen) {
-  if (!liveAudioCtx || !liveRingBuf || byteLen < 2) return 0;
-  const view = new DataView(arrayBuffer, byteOffset, byteLen);
-  const sampleCount = byteLen >> 1;
-  if (sampleCount <= 0) return 0;
-
-  if (liveAudioCtx.state === 'suspended') {
-    liveAudioCtx.resume().catch(() => {});
-  }
-
-  const cap = liveRingBuf.length;
-  const step = 16000 / liveAudioCtx.sampleRate;
-  let pos = liveResampleFrac;
-
-  while (pos < sampleCount) {
-    const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const s0 = idx === 0 ? livePrevInSample : (view.getInt16((idx - 1) * 2, true) / 32768.0);
-    const s1 = view.getInt16(idx * 2, true) / 32768.0;
-    const sample = s0 + (s1 - s0) * frac;
-
-    liveRingBuf[liveRingWrite] = sample;
-    liveRingWrite++;
-    if (liveRingWrite >= cap) liveRingWrite = 0;
-    if (liveRingCount < cap) {
-      liveRingCount++;
-    } else {
-      liveRingRead++;
-      if (liveRingRead >= cap) liveRingRead = 0;
-    }
-    pos += step;
-  }
-
-  liveResampleFrac = pos - sampleCount;
-  livePrevInSample = view.getInt16((sampleCount - 1) * 2, true) / 32768.0;
-
-  // Gentle latency cap: if buffer exceeds 1.2s, skip oldest audio down to 300ms
-  const maxAllowed = Math.floor(liveAudioCtx.sampleRate * 1.2);
-  const targetKeep = Math.floor(liveAudioCtx.sampleRate * 0.30);
-  if (liveRingCount > maxAllowed) {
-    const drop = liveRingCount - targetKeep;
-    liveRingRead = (liveRingRead + drop) % cap;
-    liveRingCount -= drop;
-  }
-
-  return sampleCount;
 }
 
 function schedulePcmAudio(arrayBuffer) {
@@ -2112,13 +1993,42 @@ function schedulePcmAudio(arrayBuffer) {
   const hi = view.getUint32(0, false);
   const lo = view.getUint32(4, false);
   liveAudioCursor = hi * 4294967296 + lo;
-  return scheduleRawPcmFrame(arrayBuffer, 8, arrayBuffer.byteLength - 8);
+
+  const pcmBytes = arrayBuffer.byteLength - 8;
+  const sampleCount = pcmBytes >> 1;
+  if (sampleCount <= 0) return 0;
+
+  if (liveAudioCtx.state === 'suspended') {
+    liveAudioCtx.resume().catch(() => {});
+  }
+
+  const audioBuf = liveAudioCtx.createBuffer(1, sampleCount, 16000);
+  const channel = audioBuf.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    channel[i] = view.getInt16(8 + i * 2, true) / 32768.0;
+  }
+
+  const now = liveAudioCtx.currentTime;
+  if (liveNextPlayTime < now + 0.015) {
+    // Small 60ms jitter cushion after startup or network stall
+    liveNextPlayTime = now + 0.06;
+  } else if (liveNextPlayTime - now > 1.0) {
+    // Clamp excess buffered drift to stay near real-time
+    liveNextPlayTime = now + 0.12;
+  }
+
+  const src = liveAudioCtx.createBufferSource();
+  src.buffer = audioBuf;
+  src.connect(liveAudioCtx.destination);
+  src.start(liveNextPlayTime);
+  liveNextPlayTime += audioBuf.duration;
+  return sampleCount;
 }
 
 async function pollAudioChunk(sessionId) {
   const isProxy = window.location.pathname.startsWith('/proxy');
   while (_ac && sessionId === liveSessionId) {
-    let delayMs = isProxy ? 40 : 120;
+    let delayMs = isProxy ? 30 : 100;
     try {
       const url = '/audio/chunk?format=pcm&cursor=' + liveAudioCursor + '&t=' + Date.now();
       const res = await fetch(url);
@@ -2128,9 +2038,10 @@ async function pollAudioChunk(sessionId) {
         if (!_ac || sessionId !== liveSessionId) break;
         const samples = schedulePcmAudio(buf);
         if (samples === 0) {
-          delayMs = 150;
+          delayMs = 120;
         } else if (samples >= 4800) {
-          delayMs = 15;
+          // Catch up immediately when >=300ms arrived in one chunk
+          delayMs = 10;
         }
       } else {
         delayMs = 300;
@@ -2170,7 +2081,6 @@ async function toggleLiveAudio() {
     if (liveAudioCtx.state === 'suspended') {
       await liveAudioCtx.resume().catch(() => {});
     }
-    initLiveRingPlayer(liveAudioCtx);
     _ac = true;
     liveSessionId++;
     const currentSession = liveSessionId;

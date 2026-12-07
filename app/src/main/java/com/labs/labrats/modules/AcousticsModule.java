@@ -741,7 +741,7 @@ public class AcousticsModule extends BaseModule {
             synchronized (rollingLock) {
                 long deadline = System.currentTimeMillis() + 250;
                 while (liveRecordingActive) {
-                    long minTarget = (requestedCursor > 0) ? (requestedCursor + 4800) : 4800;
+                    long minTarget = (requestedCursor > 0) ? (requestedCursor + 1280) : 3200;
                     if (totalBytesWritten >= minTarget) {
                         break;
                     }
