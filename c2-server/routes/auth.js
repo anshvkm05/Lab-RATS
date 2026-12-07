@@ -11,7 +11,15 @@ const router = express.Router();
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
-  message: { error: 'Too many login attempts. Locked for 15 minutes.' }
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    const isJson = req.headers['accept']?.includes('application/json') || req.body?.json === 'true' || req.xhr;
+    if (isJson) {
+      return res.status(429).json({ success: false, locked: true, error: 'Too many login attempts. Locked for 15 minutes.' });
+    }
+    return res.status(429).send('<!DOCTYPE html><html><body style="background:#02080d;color:#ff3131;font-family:sans-serif;padding:40px;text-align:center;"><h2>LOCKOUT_ACTIVE (429)</h2><p>Too many failed login attempts. Locked for 15 minutes.</p><br><a href="/login" style="color:#00f2ff;">Back to Login</a></body></html>');
+  }
 });
 
 // In-Memory Database Store for Refresh Tokens & User Data
@@ -95,9 +103,6 @@ router.post('/login', loginLimiter, async (req, res) => {
   const { jti, expiresAt } = issueRotatedCookies(res, user.id, familyId);
   await db.saveRefreshToken({ jti, familyId, userId: user.id, expiresAt });
 
-  // Legacy fallback token
-  res.cookie('c2_auth_token', 'AUTH_OK_1337', { httpOnly: true, path: '/' });
-
   if (isJson) {
     return res.json({ success: true, message: 'Authenticated successfully.' });
   } else {
@@ -157,3 +162,4 @@ router.post('/logout', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.loginLimiter = loginLimiter;

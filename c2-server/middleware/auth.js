@@ -1,9 +1,9 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 
-// Ensure these are set in your .env file
-const ACCESS_SECRET = process.env.ACCESS_SECRET || 'lab_rats_c2_access_secret_key_2026_super_secure_987654321';
-const REFRESH_SECRET = process.env.REFRESH_SECRET || 'lab_rats_c2_refresh_secret_key_2026_super_secure_123456789';
+// Ephemeral per-boot secrets if env vars are not configured
+const ACCESS_SECRET = process.env.ACCESS_SECRET || crypto.randomBytes(32).toString('hex');
+const REFRESH_SECRET = process.env.REFRESH_SECRET || crypto.randomBytes(32).toString('hex');
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Helper to extract cookie from raw Cookie header if req.cookies is unparsed
@@ -17,7 +17,7 @@ function getCookieFromHeader(cookieHeader, name) {
 function issueRotatedCookies(res, userId, tokenFamilyId) {
   const jti = crypto.randomUUID(); // Unique ID for this specific refresh token
 
-  const accessToken = jwt.sign({ userId }, ACCESS_SECRET, { expiresIn: '5m' });
+  const accessToken = jwt.sign({ userId }, ACCESS_SECRET, { expiresIn: '1h' });
   const refreshToken = jwt.sign(
     { userId, jti, familyId: tokenFamilyId },
     REFRESH_SECRET,
@@ -27,14 +27,12 @@ function issueRotatedCookies(res, userId, tokenFamilyId) {
   const baseCookieOptions = {
     httpOnly: true,
     secure: IS_PROD, // Render provides free HTTPS automatically in production
-    // Use 'None' if frontend & backend have different .onrender.com URLs.
-    // Use 'Lax' or 'Strict' if served from the same domain/custom domain.
-    sameSite: IS_PROD ? 'None' : 'Lax'
+    sameSite: 'Lax'
   };
 
   res.cookie('access_token', accessToken, {
     ...baseCookieOptions,
-    maxAge: 5 * 60 * 1000 // 5 minutes
+    maxAge: 60 * 60 * 1000 // 1 hour
   });
 
   res.cookie('refresh_token', refreshToken, {

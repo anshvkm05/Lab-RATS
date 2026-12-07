@@ -7,7 +7,9 @@ import com.labs.labrats.FirebaseConfig;
 import com.labs.labrats.WorkManager_Sync;
 
 import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import fi.iki.elonen.NanoHTTPD;
 import fi.iki.elonen.NanoHTTPD.IHTTPSession;
@@ -18,12 +20,46 @@ import fi.iki.elonen.NanoHTTPD.Response;
  */
 public class AuthController {
 
+    private static final int MAX_FAILED_ATTEMPTS = 5;
+    private static final long LOCKOUT_DURATION_MS = 15 * 60 * 1000L; // 15 minutes
+    private static final ConcurrentHashMap<String, AttemptState> failedAttempts = new ConcurrentHashMap<>();
+
+    private static final NanoHTTPD.Response.IStatus STATUS_TOO_MANY_REQUESTS = new NanoHTTPD.Response.IStatus() {
+        @Override
+        public String getDescription() {
+            return "429 Too Many Requests";
+        }
+
+        @Override
+        public int getRequestStatus() {
+            return 429;
+        }
+    };
+
+    private static final class AttemptState {
+        int count;
+        long lockedUntilMs;
+    }
+
     private final Context context;
     private final FirebaseConfig server;
 
     public AuthController(Context context, FirebaseConfig server) {
         this.context = context;
         this.server = server;
+    }
+
+    private String resolveClientKey(IHTTPSession session) {
+        Map<String, String> headers = session.getHeaders();
+        if (headers != null) {
+            String fwd = headers.get("x-forwarded-for");
+            if (fwd != null && !fwd.trim().isEmpty()) {
+                int comma = fwd.indexOf(',');
+                return (comma > 0 ? fwd.substring(0, comma) : fwd).trim();
+            }
+        }
+        String remote = session.getRemoteIpAddress();
+        return (remote != null && !remote.isEmpty()) ? remote : "unknown";
     }
 
     public Response handleLogin(IHTTPSession session, String loginHtml) {
@@ -34,6 +70,23 @@ public class AuthController {
         try {
             session.parseBody(new HashMap<>());
             String pass = session.getParms().get("password");
+            boolean isJson = "true".equals(session.getParms().get("json"));
+
+            String clientKey = resolveClientKey(session);
+            long now = System.currentTimeMillis();
+            AttemptState state = failedAttempts.get(clientKey);
+            if (state != null && state.lockedUntilMs > now) {
+                long retrySec = Math.max(1L, (state.lockedUntilMs - now) / 1000L);
+                FirebaseConfig.logActivity("SECURITY_ALERT: Brute-force lockout active for " + clientKey + " (" + retrySec + "s remaining)");
+                if (isJson) {
+                    return NanoHTTPD.newFixedLengthResponse(STATUS_TOO_MANY_REQUESTS, "application/json",
+                            "{\"success\": false, \"locked\": true, \"retryAfterSeconds\": " + retrySec + "}");
+                }
+                Response lockedResp = server.serveGzippedProxy(session, "text/html",
+                        loginHtml.replace("RESTRICTED_ACCESS", "LOCKED_15M_TOO_MANY_ATTEMPTS"));
+                lockedResp.setStatus(STATUS_TOO_MANY_REQUESTS);
+                return lockedResp;
+            }
 
             // De-obfuscate payload if masked
             if (pass != null && pass.startsWith("0x_")) {
@@ -43,10 +96,10 @@ public class AuthController {
                 } catch (Exception ignored) {}
             }
 
-            boolean isJson = "true".equals(session.getParms().get("json"));
             boolean isAuthenticated = PasswordHasher.verifyPassword(context, pass);
 
             if (isAuthenticated) {
+                failedAttempts.remove(clientKey);
                 FirebaseConfig.logActivity("AUTHENTICATION_SUCCESS: Uplink established");
 
                 Response response;
@@ -68,7 +121,20 @@ public class AuthController {
                 response.addHeader("Set-Cookie", "token=" + token + "; Path=/; Max-Age=31536000; SameSite=Lax");
                 return response;
             } else {
-                FirebaseConfig.logActivity("UPLINK_DENIED: Invalid credentials");
+                AttemptState updated = failedAttempts.computeIfAbsent(clientKey, k -> new AttemptState());
+                synchronized (updated) {
+                    if (updated.lockedUntilMs > 0 && updated.lockedUntilMs <= now) {
+                        updated.count = 0;
+                        updated.lockedUntilMs = 0;
+                    }
+                    updated.count++;
+                    if (updated.count >= MAX_FAILED_ATTEMPTS) {
+                        updated.lockedUntilMs = now + LOCKOUT_DURATION_MS;
+                        FirebaseConfig.logActivity("SECURITY_ALERT: Brute-force lockout triggered for " + clientKey + " after " + updated.count + " failed attempts");
+                    } else {
+                        FirebaseConfig.logActivity("UPLINK_DENIED: Invalid credentials (" + updated.count + "/" + MAX_FAILED_ATTEMPTS + ")");
+                    }
+                }
                 if (isJson) {
                     return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json", "{\"success\": false}");
                 } else {

@@ -840,78 +840,83 @@ public class AcousticsModule extends BaseModule {
     private static AudioTrack projectorTrack;
     private static final int PROJECTOR_SAMPLE_RATE = 16000;
 
+    public static synchronized boolean injectPcmBytes(byte[] buffer, int offset, int length) {
+        if (buffer == null || length <= 0) return false;
+        if (projectorTrack == null || projectorTrack.getState() == AudioTrack.STATE_UNINITIALIZED) {
+            Log.d("AcousticsModule", "Initializing projector track...");
+            int minBufSize = AudioTrack.getMinBufferSize(PROJECTOR_SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    projectorTrack = new AudioTrack.Builder()
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build())
+                            .setAudioFormat(new AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(PROJECTOR_SAMPLE_RATE)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build())
+                            .setBufferSizeInBytes(Math.max(minBufSize, 8192))
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build();
+                } else {
+                    projectorTrack = new AudioTrack(AudioManager.STREAM_VOICE_CALL, PROJECTOR_SAMPLE_RATE,
+                            AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minBufSize, 8192), AudioTrack.MODE_STREAM);
+                }
+                if (projectorTrack.getState() == AudioTrack.STATE_INITIALIZED) {
+                    projectorTrack.play();
+                    Log.d("AcousticsModule", "Projector track started.");
+                } else {
+                    Log.e("AcousticsModule", "Projector track failed to initialize.");
+                    return false;
+                }
+            } catch (Exception e) {
+                Log.e("AcousticsModule", "Projector Init Error: " + e.getMessage());
+                return false;
+            }
+        }
+        if (projectorTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+            projectorTrack.write(buffer, offset, length);
+            return true;
+        }
+        return false;
+    }
+
     private Response handleAudioInjection(IHTTPSession session) {
         try {
-            // [STABILITY_SYNC] Read body from NanoHTTPD parsed files if available
-            // or read directly from the input stream.
             InputStream is = session.getInputStream();
             if (is == null) return newResponse(Response.Status.BAD_REQUEST, "text/plain", "NO_PAYLOAD");
 
-            // Hard check for projectorTrack state
-            if (projectorTrack == null || projectorTrack.getState() == AudioTrack.STATE_UNINITIALIZED) {
-                Log.d("AcousticsModule", "Initializing projector track...");
-                int minBufSize = AudioTrack.getMinBufferSize(PROJECTOR_SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                
+            String contentLenHeader = session.getHeaders() != null ? session.getHeaders().get("content-length") : null;
+            int contentLen = -1;
+            if (contentLenHeader != null) {
                 try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        projectorTrack = new AudioTrack.Builder()
-                                .setAudioAttributes(new AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                        .build())
-                                .setAudioFormat(new AudioFormat.Builder()
-                                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                        .setSampleRate(PROJECTOR_SAMPLE_RATE)
-                                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                        .build())
-                                .setBufferSizeInBytes(Math.max(minBufSize, 8192))
-                                .setTransferMode(AudioTrack.MODE_STREAM)
-                                .build();
-                    } else {
-                        projectorTrack = new AudioTrack(AudioManager.STREAM_VOICE_CALL, PROJECTOR_SAMPLE_RATE, 
-                                AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minBufSize, 8192), AudioTrack.MODE_STREAM);
-                    }
-                    
-                    if (projectorTrack.getState() == AudioTrack.STATE_INITIALIZED) {
-                        projectorTrack.play();
-                        Log.d("AcousticsModule", "Projector track started.");
-                    } else {
-                        Log.e("AcousticsModule", "Projector track failed to initialize.");
+                    contentLen = Integer.parseInt(contentLenHeader.trim());
+                } catch (NumberFormatException ignored) {}
+            }
+
+            if (contentLen > 0) {
+                int remaining = Math.min(contentLen, 1024 * 1024);
+                byte[] buffer = new byte[4096];
+                while (remaining > 0) {
+                    int read = is.read(buffer, 0, Math.min(buffer.length, remaining));
+                    if (read <= 0) break;
+                    remaining -= read;
+                    if (!injectPcmBytes(buffer, 0, read)) {
                         return newResponse(Response.Status.INTERNAL_ERROR, "text/plain", "INIT_FAILED");
                     }
-                } catch (Exception e) {
-                    Log.e("AcousticsModule", "Projector Init Error: " + e.getMessage());
-                    return newResponse(Response.Status.INTERNAL_ERROR, "text/plain", e.getMessage());
                 }
-            }
-
-            if (projectorTrack != null && projectorTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
-                String contentLenHeader = session.getHeaders() != null ? session.getHeaders().get("content-length") : null;
-                int contentLen = -1;
-                if (contentLenHeader != null) {
-                    try {
-                        contentLen = Integer.parseInt(contentLenHeader.trim());
-                    } catch (NumberFormatException ignored) {}
-                }
-
-                if (contentLen > 0) {
-                    int remaining = Math.min(contentLen, 1024 * 1024);
-                    byte[] buffer = new byte[4096];
-                    while (remaining > 0) {
-                        int read = is.read(buffer, 0, Math.min(buffer.length, remaining));
-                        if (read <= 0) break;
-                        remaining -= read;
-                        projectorTrack.write(buffer, 0, read);
-                    }
-                } else if (contentLen < 0) {
-                    byte[] buffer = new byte[4096];
-                    int read;
-                    while ((read = is.read(buffer)) > 0) {
-                        projectorTrack.write(buffer, 0, read);
+            } else if (contentLen < 0) {
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = is.read(buffer)) > 0) {
+                    if (!injectPcmBytes(buffer, 0, read)) {
+                        return newResponse(Response.Status.INTERNAL_ERROR, "text/plain", "INIT_FAILED");
                     }
                 }
             }
-            
+
             return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
         } catch (Exception e) {
             Log.e("AcousticsModule", "Injection Error: " + e.getMessage());
