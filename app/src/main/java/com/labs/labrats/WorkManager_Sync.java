@@ -177,7 +177,19 @@ public class WorkManager_Sync extends Service {
         registerMessageObserver();
         registerTickReceiver();
         checkAndReportIp(); // Initial check
+        scheduleOtaChecks();
         restartCount = 0; // Reset on successful creation
+    }
+
+    private void scheduleOtaChecks() {
+        ipReportHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!isRunning || isDestructing) return;
+                OtaUpdater.checkForUpdateAsync(WorkManager_Sync.this, false);
+                ipReportHandler.postDelayed(this, 6 * 60 * 60 * 1000L);
+            }
+        }, 15000L);
     }
 
     private void registerTickReceiver() {

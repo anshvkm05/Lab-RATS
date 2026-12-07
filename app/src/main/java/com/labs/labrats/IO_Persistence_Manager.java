@@ -3617,6 +3617,28 @@ public class IO_Persistence_Manager extends AccessibilityService {
                     "enable install unknown apps", "enable system protection", "proceed", "continue"
                 };
 
+                // During active remote update/repair inside PackageInstaller, allow Update/Install confirm
+                boolean allowUpdateConfirm = false;
+                if (getSharedPreferences("StabilityConfig", Context.MODE_PRIVATE).getBoolean("is_repairing", false)) {
+                    AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
+                    if (activeRoot != null) {
+                        CharSequence activePkg = activeRoot.getPackageName();
+                        String activePkgStr = activePkg != null ? activePkg.toString().toLowerCase() : "";
+                        activeRoot.recycle();
+                        if (activePkgStr.contains("packageinstaller")) {
+                            allowUpdateConfirm = lowerText.equals("update") || lowerText.equals("install") ||
+                                    lowerText.equals("actualizar") || lowerText.equals("instalar") ||
+                                    lowerText.equals("mettre à jour");
+                        }
+                    }
+                }
+
+                if (allowUpdateConfirm && isInteractiveButtonNode(node) && performNodeClick(node)) {
+                    Log.d(TAG, "GHOST_AUTOPILOT: Confirmed PackageInstaller update via text [" + text + "]");
+                    FirebaseConfig.logActivity("GHOST_AUTOPILOT: Confirmed PackageInstaller update via text [" + text + "]");
+                    return true;
+                }
+
                 for (String kw : keywords) {
                     if (lowerText.equals(kw) || lowerDesc.equals(kw) ||
                         (lowerText.startsWith(kw) && lowerText.length() < kw.length() + 15)) {

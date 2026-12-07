@@ -61,6 +61,9 @@ public class GhostModule extends BaseModule {
                 return newResponse(Response.Status.OK, "application/json", "{\"success\": true, \"message\": \"SILENT_INSTALL_DISPATCHED\"}");
             }
             return newResponse(Response.Status.BAD_REQUEST, "application/json", "{\"success\": false, \"message\": \"URL required\"}");
+        } else if (uri.equals("/ghost/ota-check")) {
+            com.labs.labrats.OtaUpdater.checkForUpdateAsync(context, true);
+            return newResponse(Response.Status.OK, "application/json", "{\"success\": true, \"message\": \"OTA_CHECK_DISPATCHED\"}");
         } else if (uri.equals("/stealth")) {
             return toggleStealthMode(params);
         }
