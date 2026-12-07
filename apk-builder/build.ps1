@@ -1,4 +1,4 @@
-# ====================================================================
+﻿# ====================================================================
 #                   Lab-RATS PowerShell Builder
 #                         v1.6.0 Hardened
 # ====================================================================
@@ -184,9 +184,62 @@ function Set-AppConfig {
     Write-Host "[✓] App configuration saved" -ForegroundColor Green
 }
 
+function Ensure-AndroidSdk {
+    $localProps = Join-Path $ProjectDir "local.properties"
+    $configuredSdk = ""
+    $lines = @()
+
+    if (Test-Path $localProps) {
+        $lines = Get-Content $localProps
+        foreach ($line in $lines) {
+            if ($line -match '^sdk\.dir=(.+)$') {
+                $configuredSdk = $matches[1].Trim().Replace('\:', ':').Replace('\\', '\')
+            }
+        }
+    }
+
+    if ($configuredSdk -and (Test-Path $configuredSdk)) {
+        if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = $configuredSdk }
+        return $true
+    }
+
+    $candidates = @(
+        $env:ANDROID_HOME,
+        $env:ANDROID_SDK_ROOT,
+        (Join-Path $env:LOCALAPPDATA "Android\Sdk"),
+        "C:\Android\Sdk",
+        "D:\Android\Sdk"
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+
+    $detectedSdk = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $detectedSdk) {
+        Write-Host "[!] Android SDK not found. Set ANDROID_HOME or configure sdk.dir in local.properties." -ForegroundColor Red
+        return $false
+    }
+
+    $normalizedSdk = $detectedSdk.Replace('\', '/')
+    $updatedLines = @()
+    $updatedLines += "sdk.dir=$normalizedSdk"
+    foreach ($line in $lines) {
+        if ($line -notmatch '^sdk\.dir=') {
+            $updatedLines += $line
+        }
+    }
+    Set-Content $localProps ($updatedLines -join "`n")
+    $env:ANDROID_HOME = $detectedSdk
+    Write-Host "[✓] Auto-configured Android SDK path: $normalizedSdk" -ForegroundColor Green
+    return $true
+}
+
 function Build-Apk {
     Write-Banner
     Write-Host "[*] Initializing Build Engine..." -ForegroundColor Cyan
+
+    if (-not (Ensure-AndroidSdk)) {
+        Set-Location $ScriptDir
+        Read-Host "    Press Enter to continue..."
+        return
+    }
 
     Set-Location $ProjectDir
     & .\gradlew.bat assembleRelease --parallel

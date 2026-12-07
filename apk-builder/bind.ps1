@@ -1,4 +1,4 @@
-# Lab-RATS Smali Surgery & APK Binding Script (Windows PowerShell)
+﻿# Lab-RATS Smali Surgery & APK Binding Script (Windows PowerShell)
 # Developed by K4N3CO © 2026
 
 Param(

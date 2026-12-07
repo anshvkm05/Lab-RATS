@@ -28,6 +28,7 @@ app.use(cors({
 }));
 
 app.use(cookieParser());
+app.use(['/audio/inject', '/proxy/audio/inject'], express.raw({ type: '*/*', limit: '5mb' }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -888,9 +889,13 @@ app.all('*', (req, res) => {
     pendingResponses.set(requestId, { res });
 
     let requestBody = '';
+    let bodyEncoding = '';
     const contentType = req.headers['content-type'] || '';
     if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
-        if (typeof req.body === 'string') {
+        if (Buffer.isBuffer(req.body)) {
+            requestBody = req.body.toString('base64');
+            bodyEncoding = 'base64';
+        } else if (typeof req.body === 'string') {
             requestBody = req.body;
         } else if (req.body && typeof req.body === 'object') {
             if (contentType.includes('application/json')) {
@@ -908,6 +913,7 @@ app.all('*', (req, res) => {
         path: relayPath,
         cookie: req.headers.cookie || '',
         body: requestBody,
+        bodyEncoding: bodyEncoding,
         contentType: contentType || 'application/x-www-form-urlencoded'
     };
 

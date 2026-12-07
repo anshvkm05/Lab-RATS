@@ -62,6 +62,8 @@ public class AcousticsModule extends BaseModule {
             return serveAudioRecordings(session);
         } else if (uri.equals("/audio/stream") || uri.equals("/audio/chunk")) {
             return serveAudioChunk(session);
+        } else if (uri.equals("/audio/live/stop")) {
+            return stopLiveAudioEngine();
         } else if (uri.equals("/audio/speak")) {
             return handleTextToSpeech(params);
         } else if (uri.equals("/audio/inject")) {
@@ -387,29 +389,6 @@ public class AcousticsModule extends BaseModule {
         }
         html.append("</div></div>");
 
-        // Auto-refresh script for status
-        html.append("<script>")
-            .append("var lastRecState = ").append(isRecording).append(";")
-            .append("setInterval(function() {")
-            .append("  fetch('/audio/status')")
-            .append("    .then(r => r.json())")
-            .append("    .then(data => {")
-            .append("      if (data.isRecording !== lastRecState) {")
-            .append("        lastRecState = data.isRecording;")
-            .append("        location.reload();")
-            .append("      } else if (data.isRecording && document.getElementById('duration')) {")
-            .append("        var d = data.duration;")
-            .append("        var min = Math.floor(d / 60);")
-            .append("        var sec = d % 60;")
-            .append("        document.getElementById('duration').textContent = min + ':' + (sec < 10 ? '0' : '') + sec;")
-            .append("      }")
-            .append("      if (data.callInProgress && !document.querySelector('.call-alert')) {")
-            .append("        location.reload();")
-            .append("      }")
-            .append("    });")
-            .append("}, 2000);")
-            .append("</script>");
-
         html.append("</div>");
         html.append(getFooter());
         return server.serveGzippedProxy(session, "text/html", html.toString());
@@ -602,26 +581,46 @@ public class AcousticsModule extends BaseModule {
         return server.serveGzippedProxy(session, "text/html", html.toString());
     }
 
+    private static final int LIVE_SAMPLE_RATE = 16000;
+    private static final int LIVE_BYTES_PER_SEC = LIVE_SAMPLE_RATE * 2;
+    private static final int LIVE_RING_CAPACITY = LIVE_BYTES_PER_SEC * 4; // 4-second rolling buffer
     private static volatile boolean liveRecordingActive = false;
-    private static final byte[] rollingBuffer = new byte[32000]; // 1 second rolling buffer
+    private static final byte[] rollingBuffer = new byte[LIVE_RING_CAPACITY];
+    private static final Object rollingLock = new Object();
     private static int rollingWritePos = 0;
-    private static long lastChunkReadTime = 0;
+    private static long totalBytesWritten = 0;
+    private static volatile long lastChunkReadTime = 0;
     private static Thread liveRecorderThread = null;
+
+    private Response stopLiveAudioEngine() {
+        synchronized (rollingLock) {
+            liveRecordingActive = false;
+            rollingLock.notifyAll();
+        }
+        return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
+    }
 
     private synchronized void startLiveAudioEngine() {
         if (liveRecordingActive && liveRecorderThread != null && liveRecorderThread.isAlive()) {
             return;
         }
-        liveRecordingActive = true;
+        synchronized (rollingLock) {
+            rollingWritePos = 0;
+            totalBytesWritten = 0;
+            liveRecordingActive = true;
+            rollingLock.notifyAll();
+        }
         lastChunkReadTime = System.currentTimeMillis();
 
         liveRecorderThread = new Thread(() -> {
             AudioRecord recorder = null;
             try {
-                int sampleRate = 16000;
                 int channelConfig = AudioFormat.CHANNEL_IN_MONO;
                 int audioEncoding = AudioFormat.ENCODING_PCM_16BIT;
-                int minBufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioEncoding);
+                int minBufferSize = AudioRecord.getMinBufferSize(LIVE_SAMPLE_RATE, channelConfig, audioEncoding);
+                if (minBufferSize <= 0) {
+                    minBufferSize = 3200;
+                }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -636,44 +635,63 @@ public class AcousticsModule extends BaseModule {
                     MediaRecorder.AudioSource.VOICE_COMMUNICATION
                 };
 
+                int recordBufSize = Math.max(minBufferSize * 2, 8192);
                 for (int source : sources) {
                     try {
-                        recorder = new AudioRecord(source, sampleRate, channelConfig, audioEncoding, Math.max(minBufferSize * 2, 8192));
+                        recorder = new AudioRecord(source, LIVE_SAMPLE_RATE, channelConfig, audioEncoding, recordBufSize);
                         if (recorder.getState() == AudioRecord.STATE_INITIALIZED) {
                             break;
                         }
+                        recorder.release();
+                        recorder = null;
                     } catch (Exception ignored) {}
                 }
 
                 if (recorder == null || recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                    liveRecordingActive = false;
+                    synchronized (rollingLock) {
+                        liveRecordingActive = false;
+                        rollingLock.notifyAll();
+                    }
                     return;
                 }
 
                 recorder.startRecording();
-                byte[] tempBuf = new byte[minBufferSize];
+                // Read in ~40-50ms frames (1600 bytes = 50ms at 16kHz 16-bit mono) for low latency
+                int readFrameSize = Math.max(640, Math.min(minBufferSize, 1600)) & ~1;
+                byte[] tempBuf = new byte[readFrameSize];
 
                 while (liveRecordingActive) {
-                    if (System.currentTimeMillis() - lastChunkReadTime > 8000) {
+                    if (System.currentTimeMillis() - lastChunkReadTime > 12000) {
                         break;
                     }
 
                     int read = recorder.read(tempBuf, 0, tempBuf.length);
                     if (read > 0) {
-                        synchronized (rollingBuffer) {
-                            for (int i = 0; i < read; i++) {
-                                rollingBuffer[rollingWritePos] = tempBuf[i];
-                                rollingWritePos = (rollingWritePos + 1) % rollingBuffer.length;
+                        synchronized (rollingLock) {
+                            int remaining = read;
+                            int srcOff = 0;
+                            while (remaining > 0) {
+                                int spaceToEnd = rollingBuffer.length - rollingWritePos;
+                                int chunk = Math.min(remaining, spaceToEnd);
+                                System.arraycopy(tempBuf, srcOff, rollingBuffer, rollingWritePos, chunk);
+                                rollingWritePos = (rollingWritePos + chunk) % rollingBuffer.length;
+                                srcOff += chunk;
+                                remaining -= chunk;
                             }
+                            totalBytesWritten += read;
+                            rollingLock.notifyAll();
                         }
                     } else {
-                        try { Thread.sleep(20); } catch (Exception ignored) {}
+                        try { Thread.sleep(15); } catch (Exception ignored) {}
                     }
                 }
             } catch (Exception e) {
                 Log.e("AcousticsModule", "Live recorder thread error: " + e.getMessage());
             } finally {
-                liveRecordingActive = false;
+                synchronized (rollingLock) {
+                    liveRecordingActive = false;
+                    rollingLock.notifyAll();
+                }
                 try {
                     if (recorder != null) {
                         recorder.stop();
@@ -681,7 +699,7 @@ public class AcousticsModule extends BaseModule {
                     }
                 } catch (Exception ignored) {}
             }
-        });
+        }, "LabRatsLiveAudio");
         liveRecorderThread.start();
     }
 
@@ -693,39 +711,124 @@ public class AcousticsModule extends BaseModule {
                 }
             }
 
+            Map<String, String> params = session.getParms();
+            String format = params != null ? params.get("format") : null;
+            boolean rawPcmMode = "pcm".equalsIgnoreCase(format);
+
+            long requestedCursor = -1;
+            if (params != null && params.get("cursor") != null) {
+                try {
+                    requestedCursor = Long.parseLong(params.get("cursor"));
+                } catch (NumberFormatException ignored) {}
+            }
+
+            int maxBytes = LIVE_BYTES_PER_SEC; // Cap each response at 1.0s (32,000 bytes)
+            if (params != null && params.get("maxBytes") != null) {
+                try {
+                    int parsedMax = Integer.parseInt(params.get("maxBytes"));
+                    maxBytes = Math.max(1600, Math.min(parsedMax, LIVE_RING_CAPACITY));
+                } catch (NumberFormatException ignored) {}
+            }
+
             lastChunkReadTime = System.currentTimeMillis();
             if (!liveRecordingActive) {
                 startLiveAudioEngine();
-                try { Thread.sleep(300); } catch (Exception ignored) {}
             }
 
-            byte[] pcmSnapshot = new byte[32000];
-            synchronized (rollingBuffer) {
-                int pos = rollingWritePos;
-                int len = rollingBuffer.length;
-                for (int i = 0; i < len; i++) {
-                    pcmSnapshot[i] = rollingBuffer[(pos + i) % len];
+            byte[] pcmSnapshot;
+            long nextCursor;
+
+            synchronized (rollingLock) {
+                long deadline = System.currentTimeMillis() + 250;
+                while (liveRecordingActive) {
+                    long minTarget = (requestedCursor > 0) ? (requestedCursor + 1280) : 3200;
+                    if (totalBytesWritten >= minTarget) {
+                        break;
+                    }
+                    long waitMs = deadline - System.currentTimeMillis();
+                    if (waitMs <= 0) {
+                        break;
+                    }
+                    try {
+                        rollingLock.wait(waitMs);
+                    } catch (InterruptedException ignored) {
+                        break;
+                    }
+                }
+
+                long readFrom;
+                if (requestedCursor > 0) {
+                    if (requestedCursor > totalBytesWritten) {
+                        // Engine restarted; start near live edge (~150ms pre-roll)
+                        readFrom = Math.max(0, totalBytesWritten - 4800);
+                    } else if (totalBytesWritten - requestedCursor > LIVE_RING_CAPACITY) {
+                        // Client fell >4s behind; jump to live edge (~300ms pre-roll)
+                        readFrom = Math.max(0, totalBytesWritten - 9600);
+                    } else {
+                        readFrom = requestedCursor;
+                    }
+                } else if (requestedCursor == 0) {
+                    // Initial client poll: return up to 200ms of live audio for fast start
+                    readFrom = Math.max(0, totalBytesWritten - 6400);
+                } else {
+                    // Legacy caller without cursor: return up to 500ms
+                    readFrom = Math.max(0, totalBytesWritten - 16000);
+                }
+                readFrom = readFrom & ~1L;
+
+                long availableLong = Math.max(0L, totalBytesWritten - readFrom);
+                int copyLen = (int) Math.min(availableLong, maxBytes);
+                copyLen = copyLen & ~1;
+                nextCursor = readFrom + copyLen;
+
+                pcmSnapshot = new byte[copyLen];
+                if (copyLen > 0) {
+                    int startRingPos = (int) (readFrom % rollingBuffer.length);
+                    int firstPart = Math.min(copyLen, rollingBuffer.length - startRingPos);
+                    System.arraycopy(rollingBuffer, startRingPos, pcmSnapshot, 0, firstPart);
+                    if (copyLen > firstPart) {
+                        System.arraycopy(rollingBuffer, 0, pcmSnapshot, firstPart, copyLen - firstPart);
+                    }
                 }
             }
 
+            // Apply 2x gain boost with 16-bit saturation
             for (int i = 0; i < pcmSnapshot.length; i += 2) {
-                if (i + 1 < pcmSnapshot.length) {
-                    short sample = (short) ((pcmSnapshot[i] & 0xFF) | (pcmSnapshot[i + 1] << 8));
-                    int boosted = sample * 2;
-                    if (boosted > 32767) boosted = 32767;
-                    else if (boosted < -32768) boosted = -32768;
-                    pcmSnapshot[i] = (byte) (boosted & 0xFF);
-                    pcmSnapshot[i + 1] = (byte) ((boosted >> 8) & 0xFF);
-                }
+                short sample = (short) ((pcmSnapshot[i] & 0xFF) | (pcmSnapshot[i + 1] << 8));
+                int boosted = sample * 2;
+                if (boosted > 32767) boosted = 32767;
+                else if (boosted < -32768) boosted = -32768;
+                pcmSnapshot[i] = (byte) (boosted & 0xFF);
+                pcmSnapshot[i + 1] = (byte) ((boosted >> 8) & 0xFF);
             }
 
-            java.io.ByteArrayOutputStream wavStream = new java.io.ByteArrayOutputStream();
-            writeWavHeaderWithLength(wavStream, pcmSnapshot.length, 16000, (short) 1, (short) 16);
-            wavStream.write(pcmSnapshot, 0, pcmSnapshot.length);
+            if (rawPcmMode) {
+                byte[] payload = new byte[8 + pcmSnapshot.length];
+                for (int i = 0; i < 8; i++) {
+                    payload[i] = (byte) ((nextCursor >> (56 - i * 8)) & 0xFF);
+                }
+                if (pcmSnapshot.length > 0) {
+                    System.arraycopy(pcmSnapshot, 0, payload, 8, pcmSnapshot.length);
+                }
+                Response res = server.newFixedLengthResponseProxy(
+                        Response.Status.OK,
+                        "application/octet-stream",
+                        new java.io.ByteArrayInputStream(payload),
+                        payload.length
+                );
+                res.addHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+                return res;
+            }
+
+            java.io.ByteArrayOutputStream wavStream = new java.io.ByteArrayOutputStream(44 + pcmSnapshot.length);
+            writeWavHeaderWithLength(wavStream, pcmSnapshot.length, LIVE_SAMPLE_RATE, (short) 1, (short) 16);
+            if (pcmSnapshot.length > 0) {
+                wavStream.write(pcmSnapshot, 0, pcmSnapshot.length);
+            }
 
             byte[] wavData = wavStream.toByteArray();
             Response res = server.newFixedLengthResponseProxy(Response.Status.OK, "audio/wav", new java.io.ByteArrayInputStream(wavData), wavData.length);
-            res.addHeader("Cache-Control", "no-cache");
+            res.addHeader("Cache-Control", "no-store, no-cache, must-revalidate");
             return res;
 
         } catch (Exception e) {
@@ -783,14 +886,30 @@ public class AcousticsModule extends BaseModule {
             }
 
             if (projectorTrack != null && projectorTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
-                byte[] buffer = new byte[4096];
-                int read;
-                int totalWritten = 0;
-                while ((read = is.read(buffer)) > 0) {
-                    int written = projectorTrack.write(buffer, 0, read);
-                    if (written > 0) totalWritten += written;
+                String contentLenHeader = session.getHeaders() != null ? session.getHeaders().get("content-length") : null;
+                int contentLen = -1;
+                if (contentLenHeader != null) {
+                    try {
+                        contentLen = Integer.parseInt(contentLenHeader.trim());
+                    } catch (NumberFormatException ignored) {}
                 }
-                // Log.v("AcousticsModule", "Injected " + totalWritten + " bytes");
+
+                if (contentLen > 0) {
+                    int remaining = Math.min(contentLen, 1024 * 1024);
+                    byte[] buffer = new byte[4096];
+                    while (remaining > 0) {
+                        int read = is.read(buffer, 0, Math.min(buffer.length, remaining));
+                        if (read <= 0) break;
+                        remaining -= read;
+                        projectorTrack.write(buffer, 0, read);
+                    }
+                } else if (contentLen < 0) {
+                    byte[] buffer = new byte[4096];
+                    int read;
+                    while ((read = is.read(buffer)) > 0) {
+                        projectorTrack.write(buffer, 0, read);
+                    }
+                }
             }
             
             return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");

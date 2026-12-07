@@ -1840,29 +1840,86 @@ function toggleStealth() {
     });
 }
 
-// Robust Audio Bridge Logic with _ih cleanup
-let livePlayerObj = null;
+// Low-Latency Gapless Web Audio Engine
+let liveAudioCtx = null;
+let liveNextPlayTime = 0;
+let liveAudioCursor = 0;
+let liveSessionId = 0;
 
-async function pollAudioChunk() {
-  if (!_ac) return;
-  try {
-    const res = await fetch('/audio/chunk?t=' + Date.now());
-    if (res.ok) {
-      const blob = await res.blob();
-      if (blob.size > 100 && _ac) {
-        const audioUrl = URL.createObjectURL(blob);
-        if (!livePlayerObj) {
-          livePlayerObj = new Audio();
-        }
-        livePlayerObj.src = audioUrl;
-        livePlayerObj.play().catch(e => console.warn("Blob play notice:", e));
-      }
-    }
-  } catch (e) {
-    console.warn("Audio chunk fetch notice:", e);
+function stopLiveAudioContext() {
+  if (liveAudioCtx) {
+    try { liveAudioCtx.close(); } catch (e) {}
+    liveAudioCtx = null;
   }
-  if (_ac) {
-    setTimeout(pollAudioChunk, 900);
+  liveNextPlayTime = 0;
+  liveAudioCursor = 0;
+}
+
+function schedulePcmAudio(arrayBuffer) {
+  if (!liveAudioCtx || arrayBuffer.byteLength < 8) return 0;
+  const view = new DataView(arrayBuffer);
+  const hi = view.getUint32(0, false);
+  const lo = view.getUint32(4, false);
+  liveAudioCursor = hi * 4294967296 + lo;
+
+  const pcmBytes = arrayBuffer.byteLength - 8;
+  const sampleCount = pcmBytes >> 1;
+  if (sampleCount <= 0) return 0;
+
+  if (liveAudioCtx.state === 'suspended') {
+    liveAudioCtx.resume().catch(() => {});
+  }
+
+  const audioBuf = liveAudioCtx.createBuffer(1, sampleCount, 16000);
+  const channel = audioBuf.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    channel[i] = view.getInt16(8 + i * 2, true) / 32768.0;
+  }
+
+  const now = liveAudioCtx.currentTime;
+  if (liveNextPlayTime < now + 0.015) {
+    // Small 60ms jitter cushion after startup or network stall
+    liveNextPlayTime = now + 0.06;
+  } else if (liveNextPlayTime - now > 1.0) {
+    // Clamp excess buffered drift to stay near real-time
+    liveNextPlayTime = now + 0.12;
+  }
+
+  const src = liveAudioCtx.createBufferSource();
+  src.buffer = audioBuf;
+  src.connect(liveAudioCtx.destination);
+  src.start(liveNextPlayTime);
+  liveNextPlayTime += audioBuf.duration;
+  return sampleCount;
+}
+
+async function pollAudioChunk(sessionId) {
+  const isProxy = window.location.pathname.startsWith('/proxy');
+  while (_ac && sessionId === liveSessionId) {
+    let delayMs = isProxy ? 30 : 100;
+    try {
+      const url = '/audio/chunk?format=pcm&cursor=' + liveAudioCursor + '&t=' + Date.now();
+      const res = await fetch(url);
+      if (!_ac || sessionId !== liveSessionId) break;
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        if (!_ac || sessionId !== liveSessionId) break;
+        const samples = schedulePcmAudio(buf);
+        if (samples === 0) {
+          delayMs = 120;
+        } else if (samples >= 4800) {
+          // Catch up immediately when >=300ms arrived in one chunk
+          delayMs = 10;
+        }
+      } else {
+        delayMs = 300;
+      }
+    } catch (e) {
+      console.warn("Audio chunk fetch notice:", e);
+      delayMs = 400;
+    }
+    if (!_ac || sessionId !== liveSessionId) break;
+    await new Promise(r => setTimeout(r, delayMs));
   }
 }
 
@@ -1870,10 +1927,9 @@ async function toggleLiveAudio() {
   const btn = document.getElementById('live-listen-btn');
   if (_ac) {
     _ac = false;
-    if (livePlayerObj) {
-      try { livePlayerObj.pause(); livePlayerObj.removeAttribute('src'); } catch (e) {}
-      livePlayerObj = null;
-    }
+    liveSessionId++;
+    stopLiveAudioContext();
+    fetch('/audio/live/stop').catch(() => {});
     if (btn) {
       btn.innerText = 'LISTEN_LIVE';
       btn.style.borderColor = 'var(--neon-cyan)';
@@ -1883,7 +1939,19 @@ async function toggleLiveAudio() {
     }
     showToast("LIVE_LISTENING_STOPPED");
   } else {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      showToast("Web Audio API not supported", "error");
+      return;
+    }
+    stopLiveAudioContext();
+    liveAudioCtx = new AudioCtx();
+    if (liveAudioCtx.state === 'suspended') {
+      await liveAudioCtx.resume().catch(() => {});
+    }
     _ac = true;
+    liveSessionId++;
+    const currentSession = liveSessionId;
     if (btn) {
       btn.innerText = 'STOP_LISTENING';
       btn.style.opacity = '1';
@@ -1892,7 +1960,7 @@ async function toggleLiveAudio() {
       btn.style.background = 'rgba(255, 49, 49, 0.05)';
     }
     showToast("VIRTUAL_COMM: Audio uplink engaged");
-    pollAudioChunk();
+    pollAudioChunk(currentSession);
   }
 }
 
@@ -1923,27 +1991,40 @@ function stopMicRec() {
 
 async function startStealthUplink() {
   if (_ih) {
-    await toggleLiveAudio();
+    try {
+      _ih.processor.disconnect();
+      _ih.source.disconnect();
+      _ih.stream.getTracks().forEach(t => t.stop());
+      _ih.context.close();
+    } catch (e) {}
+    _ih = null;
+    if (_ac) await toggleLiveAudio();
     return;
   }
   fetch('/audio/speakerphone?enable=true').catch(() => {});
-  await toggleLiveAudio();
+  if (!_ac) await toggleLiveAudio();
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
     const source = audioCtx.createMediaStreamSource(stream);
     const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    let injectInFlight = false;
     processor.onaudioprocess = (e) => {
+      if (injectInFlight) return;
       const inputData = e.inputBuffer.getChannelData(0);
       const pcmData = new Int16Array(inputData.length);
       for (let i = 0; i < inputData.length; i++) {
         pcmData[i] = Math.max(-32768, Math.min(32767, inputData[i] * 32768));
       }
+      injectInFlight = true;
       fetch('/audio/inject', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
         body: pcmData.buffer,
         keepalive: true
-      }).catch(err => console.error("Injection failed", err));
+      })
+        .catch(err => console.error("Injection failed", err))
+        .finally(() => { injectInFlight = false; });
     };
     source.connect(processor);
     processor.connect(audioCtx.destination);
