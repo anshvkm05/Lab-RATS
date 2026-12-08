@@ -215,7 +215,7 @@ public class OpticsModule extends BaseModule {
         html.append("      if (list && list.children.length === 0) { document.getElementById('recordings-list').innerHTML = '<div style=\"font-size: 0.7rem; color: #555; text-align: center;\">[EMPTY] No media payloads found in Vault.</div>'; }");
         html.append("      if (typeof showToast === 'function') showToast('MEDIA_DELETED: ' + fileName);");
         html.append("    } else {");
-        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', 'error');");
+        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', (d && d.prompt_dispatched) ? 'info' : 'error');");
         html.append("    }");
         html.append("  }).catch(function(){ if (typeof showToast === 'function') showToast('Network error deleting file', 'error'); });");
         html.append("}");
@@ -1079,11 +1079,11 @@ public class OpticsModule extends BaseModule {
     private Response deleteVaultMedia(Map<String, String> params) {
         String fileName = params != null ? params.get("file") : null;
         File videoDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "System-Security");
-        if (deleteFileInDir(videoDir, fileName)) {
+        DeleteOutcome outcome = deleteFileInDir(videoDir, fileName);
+        if (outcome.deleted) {
             FirebaseConfig.logActivity("OPTICS_VAULT: Deleted media file " + fileName);
-            return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
         }
-        return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"File not found or could not be deleted\"}");
+        return newResponse(Response.Status.OK, "application/json", outcome.toJson());
     }
 
     private Response toggleNightMode() {

@@ -406,7 +406,7 @@ public class AcousticsModule extends BaseModule {
         html.append("      if (list && list.children.length === 0) { document.getElementById('audio-recordings-list').innerHTML = '<div style=\"font-size: 0.7rem; color: #555; text-align: center;\">[EMPTY] No recordings found.</div>'; }");
         html.append("      if (typeof showToast === 'function') showToast('AUDIO_DELETED: ' + fileName);");
         html.append("    } else {");
-        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', 'error');");
+        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', (d && d.prompt_dispatched) ? 'info' : 'error');");
         html.append("    }");
         html.append("  }).catch(function(){ if (typeof showToast === 'function') showToast('Network error deleting recording', 'error'); });");
         html.append("}");
@@ -611,7 +611,7 @@ public class AcousticsModule extends BaseModule {
         html.append("      var li = btn.closest('li'); if (li) li.remove();");
         html.append("      if (typeof showToast === 'function') showToast('AUDIO_DELETED: ' + fileName);");
         html.append("    } else {");
-        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', 'error');");
+        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', (d && d.prompt_dispatched) ? 'info' : 'error');");
         html.append("    }");
         html.append("  }).catch(function(){ if (typeof showToast === 'function') showToast('Network error deleting recording', 'error'); });");
         html.append("}");
@@ -627,15 +627,18 @@ public class AcousticsModule extends BaseModule {
         File publicDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "LabRATSRecordings");
         File internalDir = new File(context.getFilesDir(), "recordings");
 
-        boolean deleted = deleteFileInDir(activeDir, fileName)
-                || deleteFileInDir(publicDir, fileName)
-                || deleteFileInDir(internalDir, fileName);
-
-        if (deleted) {
-            FirebaseConfig.logActivity("ACOUSTICS_VAULT: Deleted audio recording " + fileName);
-            return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
+        DeleteOutcome outcome = deleteFileInDir(activeDir, fileName);
+        if (!outcome.deleted && !outcome.promptDispatched && "File not found".equals(outcome.message)) {
+            outcome = deleteFileInDir(publicDir, fileName);
         }
-        return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"Recording not found or could not be deleted\"}");
+        if (!outcome.deleted && !outcome.promptDispatched && "File not found".equals(outcome.message)) {
+            outcome = deleteFileInDir(internalDir, fileName);
+        }
+
+        if (outcome.deleted) {
+            FirebaseConfig.logActivity("ACOUSTICS_VAULT: Deleted audio recording " + fileName);
+        }
+        return newResponse(Response.Status.OK, "application/json", outcome.toJson());
     }
 
     private static final int LIVE_SAMPLE_RATE = 16000;

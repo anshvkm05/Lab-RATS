@@ -193,7 +193,7 @@ public class DataModule extends BaseModule {
         html.append("      var li = btn.closest('li'); if (li) li.remove();");
         html.append("      if (typeof showToast === 'function') showToast('FILE_DELETED');");
         html.append("    } else {");
-        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', 'error');");
+        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', (d && d.prompt_dispatched) ? 'info' : 'error');");
         html.append("    }");
         html.append("  }).catch(function(){ if (typeof showToast === 'function') showToast('Network error deleting file', 'error'); });");
         html.append("}");
@@ -366,25 +366,18 @@ public class DataModule extends BaseModule {
     private Response deleteFileFromStorage(Map<String, String> params) {
         String relPath = params != null ? params.get("path") : null;
         if (relPath == null || relPath.isEmpty() || relPath.contains("..")) {
-            return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"Invalid file path\"}");
+            return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"prompt_dispatched\": false, \"message\": \"Invalid file path\"}");
         }
-        try {
-            File rootDir = relPath.startsWith("INTERNAL/")
-                    ? context.getFilesDir()
-                    : Environment.getExternalStorageDirectory();
-            String trimmed = relPath.startsWith("INTERNAL/") ? relPath.substring(9) : relPath;
-            File target = new File(rootDir, trimmed);
-            String rootCanonical = rootDir.getCanonicalPath();
-            String targetCanonical = target.getCanonicalPath();
-            if (!targetCanonical.startsWith(rootCanonical + File.separator)) {
-                return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"Access denied\"}");
-            }
-            if (target.exists() && target.isFile() && target.delete()) {
-                FirebaseConfig.logActivity("DATA_VAULT: Deleted file " + target.getName());
-                return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
-            }
-        } catch (Exception ignored) {}
-        return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"File not found or could not be deleted\"}");
+        File rootDir = relPath.startsWith("INTERNAL/")
+                ? context.getFilesDir()
+                : Environment.getExternalStorageDirectory();
+        String trimmed = relPath.startsWith("INTERNAL/") ? relPath.substring(9) : relPath;
+        File target = new File(rootDir, trimmed);
+        DeleteOutcome outcome = deleteValidatedFile(target, rootDir);
+        if (outcome.deleted) {
+            FirebaseConfig.logActivity("DATA_VAULT: Deleted file " + target.getName());
+        }
+        return newResponse(Response.Status.OK, "application/json", outcome.toJson());
     }
 
     private Response exfiltrateToVault(Map<String, String> params) {
