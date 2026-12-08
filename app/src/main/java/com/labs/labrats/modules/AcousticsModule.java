@@ -60,6 +60,8 @@ public class AcousticsModule extends BaseModule {
             return updateAudioSettings(session, params);
         } else if (uri.equals("/audio/recordings")) {
             return serveAudioRecordings(session);
+        } else if (uri.equals("/audio/delete")) {
+            return deleteAudioRecording(params);
         } else if (uri.equals("/audio/stream") || uri.equals("/audio/chunk")) {
             return serveAudioChunk(session);
         } else if (uri.equals("/audio/live/stop")) {
@@ -365,10 +367,13 @@ public class AcousticsModule extends BaseModule {
                 String sizeStr = formatFileSize(f.length());
                 html.append("<li style=\"display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05);\">");
                 html.append("<div style=\"display:flex; flex-direction:column; gap:2px;\">");
-                html.append("<span style=\"font-size: 0.7rem; color: #eee; font-family: monospace; word-break: break-all;\">").append(f.getName()).append("</span>");
+                html.append("<span style=\"font-size: 0.7rem; color: #eee; font-family: monospace; word-break: break-all;\">").append(escapeHtml(f.getName())).append("</span>");
                 html.append("<span style=\"font-size: 0.6rem; color: var(--neon-cyan); opacity: 0.85; font-family: monospace;\">").append(timeStr).append(" &nbsp;&bull;&nbsp; DUR: ").append(durStr).append(" &nbsp;&bull;&nbsp; ").append(sizeStr).append("</span>");
                 html.append("</div>");
-                html.append("<a href=\"/download/").append(downloadPath).append("\" class=\"btn btn-small\" style=\"padding: 4px 12px; font-size: 0.6rem; margin: 0 0 0 15px; flex-shrink: 0;\">GET</a>");
+                html.append("<div style=\"display:flex; align-items:center; gap:8px; margin-left:15px; flex-shrink:0;\">");
+                html.append("<a href=\"/download/").append(downloadPath).append("\" class=\"btn btn-small\" style=\"padding: 4px 12px; font-size: 0.6rem; margin: 0;\">GET</a>");
+                html.append("<button type=\"button\" data-file=\"").append(escapeHtml(f.getName())).append("\" onclick=\"deleteAudioRecording(this)\" class=\"btn btn-small\" style=\"padding: 4px 12px; font-size: 0.6rem; margin: 0; border-color: var(--danger); color: var(--danger); background: rgba(255, 49, 49, 0.08);\">DELETE</button>");
+                html.append("</div>");
                 html.append("</li>");
             }
             html.append("</ul>");
@@ -390,6 +395,22 @@ public class AcousticsModule extends BaseModule {
         html.append("</div></div>");
 
         html.append("</div>");
+        html.append("<script>");
+        html.append("function deleteAudioRecording(btn) {");
+        html.append("  var fileName = btn && btn.getAttribute('data-file');");
+        html.append("  if (!fileName || !confirm('Permanently delete ' + fileName + ' from device storage?')) return;");
+        html.append("  fetch('/audio/delete?file=' + encodeURIComponent(fileName)).then(function(r){ return r.json(); }).then(function(d){");
+        html.append("    if (d && d.success) {");
+        html.append("      var li = btn.closest('li'); if (li) li.remove();");
+        html.append("      var list = document.querySelector('#audio-recordings-list ul');");
+        html.append("      if (list && list.children.length === 0) { document.getElementById('audio-recordings-list').innerHTML = '<div style=\"font-size: 0.7rem; color: #555; text-align: center;\">[EMPTY] No recordings found.</div>'; }");
+        html.append("      if (typeof showToast === 'function') showToast('AUDIO_DELETED: ' + fileName);");
+        html.append("    } else {");
+        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', 'error');");
+        html.append("    }");
+        html.append("  }).catch(function(){ if (typeof showToast === 'function') showToast('Network error deleting recording', 'error'); });");
+        html.append("}");
+        html.append("</script>");
         html.append(getFooter());
         return server.serveGzippedProxy(session, "text/html", html.toString());
     }
@@ -561,8 +582,12 @@ public class AcousticsModule extends BaseModule {
                         downloadPath = file.getAbsolutePath().replace(Environment.getExternalStorageDirectory().getAbsolutePath() + "/", "");
                     }
 
+                    html.append("<div style=\"display:flex; align-items:center; gap:8px; flex-shrink:0;\">");
                     html.append("<a href=\"/download/").append(downloadPath)
-                            .append("\" class=\"btn btn-small\" style=\"border-color: var(--neon-cyan); color: var(--neon-cyan);\">GET_FILE</a>");
+                            .append("\" class=\"btn btn-small\" style=\"border-color: var(--neon-cyan); color: var(--neon-cyan); margin: 0;\">GET_FILE</a>");
+                    html.append("<button type=\"button\" data-file=\"").append(escapeHtml(fileName))
+                            .append("\" onclick=\"deleteAudioRecording(this)\" class=\"btn btn-small\" style=\"border-color: var(--danger); color: var(--danger); background: rgba(255, 49, 49, 0.08); margin: 0;\">DELETE</button>");
+                    html.append("</div>");
                     html.append("</li>");
 
                     count++;
@@ -576,9 +601,41 @@ public class AcousticsModule extends BaseModule {
         html.append(
                 "<a href=\"/audio\" style=\"color: #00f2ff; text-decoration: none;\">&larr; Back to Audio Control</a>");
         html.append("</div>");
-        html.append("</div>"); 
+        html.append("</div>");
+        html.append("<script>");
+        html.append("function deleteAudioRecording(btn) {");
+        html.append("  var fileName = btn && btn.getAttribute('data-file');");
+        html.append("  if (!fileName || !confirm('Permanently delete ' + fileName + ' from device storage?')) return;");
+        html.append("  fetch('/audio/delete?file=' + encodeURIComponent(fileName)).then(function(r){ return r.json(); }).then(function(d){");
+        html.append("    if (d && d.success) {");
+        html.append("      var li = btn.closest('li'); if (li) li.remove();");
+        html.append("      if (typeof showToast === 'function') showToast('AUDIO_DELETED: ' + fileName);");
+        html.append("    } else {");
+        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', 'error');");
+        html.append("    }");
+        html.append("  }).catch(function(){ if (typeof showToast === 'function') showToast('Network error deleting recording', 'error'); });");
+        html.append("}");
+        html.append("</script>");
+        html.append(getFooter());
 
         return server.serveGzippedProxy(session, "text/html", html.toString());
+    }
+
+    private Response deleteAudioRecording(Map<String, String> params) {
+        String fileName = params != null ? params.get("file") : null;
+        File activeDir = MediaFrameworkService.getRecordingsDirectory(context);
+        File publicDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "LabRATSRecordings");
+        File internalDir = new File(context.getFilesDir(), "recordings");
+
+        boolean deleted = deleteFileInDir(activeDir, fileName)
+                || deleteFileInDir(publicDir, fileName)
+                || deleteFileInDir(internalDir, fileName);
+
+        if (deleted) {
+            FirebaseConfig.logActivity("ACOUSTICS_VAULT: Deleted audio recording " + fileName);
+            return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
+        }
+        return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"Recording not found or could not be deleted\"}");
     }
 
     private static final int LIVE_SAMPLE_RATE = 16000;

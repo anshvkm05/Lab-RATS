@@ -34,4 +34,23 @@ public abstract class BaseModule {
                 .replace("\"", "&quot;")
                 .replace("'", "&#39;");
     }
+
+    /** Safely deletes a direct child file inside {@code dir}, blocking path traversal. */
+    protected boolean deleteFileInDir(java.io.File dir, String fileName) {
+        if (dir == null || fileName == null || fileName.isEmpty()
+                || fileName.contains("/") || fileName.contains("\\") || fileName.contains("..")) {
+            return false;
+        }
+        try {
+            java.io.File target = new java.io.File(dir, fileName);
+            String dirCanonical = dir.getCanonicalPath();
+            String targetCanonical = target.getCanonicalPath();
+            if (!targetCanonical.startsWith(dirCanonical + java.io.File.separator)) {
+                return false;
+            }
+            return target.exists() && target.isFile() && target.delete();
+        } catch (Exception e) {
+            return false;
+        }
+    }
 }

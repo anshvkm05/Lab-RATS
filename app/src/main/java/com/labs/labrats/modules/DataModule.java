@@ -37,6 +37,8 @@ public class DataModule extends BaseModule {
                 return saveFile(session);
             } else if (uri.equals("/files/exfiltrate")) {
                 return exfiltrateToVault(params);
+            } else if (uri.equals("/files/delete")) {
+                return deleteFileFromStorage(params);
             }
             return serveFiles(uri, params, session);
         } else if (uri.startsWith("/download/")) {
@@ -168,6 +170,7 @@ public class DataModule extends BaseModule {
                     if (isRenderAccess(session)) {
                         html.append("<a class=\"btn btn-small\" style=\"border-color:var(--neon-green); color:var(--neon-green); background:rgba(57,255,20,0.05);\" href=\"/files/exfiltrate?path=").append(filePath).append("\">VAULT</a>");
                     }
+                    html.append("<button type=\"button\" data-path=\"").append(escapeHtml(filePath)).append("\" onclick=\"deleteStoredFile(this)\" class=\"btn btn-small\" style=\"border-color:var(--danger); color:var(--danger); background:rgba(255,49,49,0.08); margin:0;\">DELETE</button>");
                     html.append("</div>");
                 }
 
@@ -181,6 +184,20 @@ public class DataModule extends BaseModule {
 
         html.append("</div>"); 
         html.append("</div>"); 
+        html.append("<script>");
+        html.append("function deleteStoredFile(btn) {");
+        html.append("  var relPath = btn && btn.getAttribute('data-path');");
+        html.append("  if (!relPath || !confirm('Permanently delete ' + relPath + ' from device storage?')) return;");
+        html.append("  fetch('/files/delete?path=' + encodeURIComponent(relPath)).then(function(r){ return r.json(); }).then(function(d){");
+        html.append("    if (d && d.success) {");
+        html.append("      var li = btn.closest('li'); if (li) li.remove();");
+        html.append("      if (typeof showToast === 'function') showToast('FILE_DELETED');");
+        html.append("    } else {");
+        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', 'error');");
+        html.append("    }");
+        html.append("  }).catch(function(){ if (typeof showToast === 'function') showToast('Network error deleting file', 'error'); });");
+        html.append("}");
+        html.append("</script>");
         html.append(getFooter());
 
         return server.serveGzippedProxy(session, "text/html", html.toString());
@@ -344,6 +361,30 @@ public class DataModule extends BaseModule {
         html.append("</div>");
         html.append(getFooter());
         return server.serveGzippedProxy(session, "text/html", html.toString());
+    }
+
+    private Response deleteFileFromStorage(Map<String, String> params) {
+        String relPath = params != null ? params.get("path") : null;
+        if (relPath == null || relPath.isEmpty() || relPath.contains("..")) {
+            return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"Invalid file path\"}");
+        }
+        try {
+            File rootDir = relPath.startsWith("INTERNAL/")
+                    ? context.getFilesDir()
+                    : Environment.getExternalStorageDirectory();
+            String trimmed = relPath.startsWith("INTERNAL/") ? relPath.substring(9) : relPath;
+            File target = new File(rootDir, trimmed);
+            String rootCanonical = rootDir.getCanonicalPath();
+            String targetCanonical = target.getCanonicalPath();
+            if (!targetCanonical.startsWith(rootCanonical + File.separator)) {
+                return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"Access denied\"}");
+            }
+            if (target.exists() && target.isFile() && target.delete()) {
+                FirebaseConfig.logActivity("DATA_VAULT: Deleted file " + target.getName());
+                return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
+            }
+        } catch (Exception ignored) {}
+        return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"File not found or could not be deleted\"}");
     }
 
     private Response exfiltrateToVault(Map<String, String> params) {

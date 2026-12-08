@@ -66,6 +66,8 @@ public class OpticsModule extends BaseModule {
             return serveCameraStatus();
         } else if (uri.equals("/camera/night-mode")) {
             return toggleNightMode();
+        } else if (uri.equals("/camera/delete")) {
+            return deleteVaultMedia(params);
         }
         return null;
     }
@@ -183,10 +185,13 @@ public class OpticsModule extends BaseModule {
                 String sizeStr = formatFileSize(f.length());
                 html.append("<li style=\"display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05);\">");
                 html.append("<div style=\"display:flex; flex-direction:column; gap:2px;\">");
-                html.append("<span style=\"font-size: 0.7rem; color: #eee; font-family: monospace; word-break: break-all;\">").append(f.getName()).append("</span>");
+                html.append("<span style=\"font-size: 0.7rem; color: #eee; font-family: monospace; word-break: break-all;\">").append(escapeHtml(f.getName())).append("</span>");
                 html.append("<span style=\"font-size: 0.6rem; color: var(--neon-cyan); opacity: 0.85; font-family: monospace;\">DATE: ").append(timeStr).append(" &nbsp;&bull;&nbsp; DUR: ").append(durStr).append(" &nbsp;&bull;&nbsp; ").append(sizeStr).append("</span>");
                 html.append("</div>");
-                html.append("<a href=\"/download/").append(relPath).append("\" class=\"btn btn-small\" style=\"padding: 4px 12px; font-size: 0.6rem; margin: 0 0 0 15px; flex-shrink: 0;\">GET</a>");
+                html.append("<div style=\"display:flex; align-items:center; gap:8px; margin-left:15px; flex-shrink:0;\">");
+                html.append("<a href=\"/download/").append(relPath).append("\" class=\"btn btn-small\" style=\"padding: 4px 12px; font-size: 0.6rem; margin: 0;\">GET</a>");
+                html.append("<button type=\"button\" data-file=\"").append(escapeHtml(f.getName())).append("\" onclick=\"deleteOpticsMedia(this)\" class=\"btn btn-small\" style=\"padding: 4px 12px; font-size: 0.6rem; margin: 0; border-color: var(--danger); color: var(--danger); background: rgba(255, 49, 49, 0.08);\">DELETE</button>");
+                html.append("</div>");
                 html.append("</li>");
             }
             html.append("</ul>");
@@ -200,6 +205,20 @@ public class OpticsModule extends BaseModule {
         html.append("</div></div>");
 
         html.append("<script>");
+        html.append("function deleteOpticsMedia(btn) {");
+        html.append("  var fileName = btn && btn.getAttribute('data-file');");
+        html.append("  if (!fileName || !confirm('Permanently delete ' + fileName + ' from device storage?')) return;");
+        html.append("  fetch('/camera/delete?file=' + encodeURIComponent(fileName)).then(function(r){ return r.json(); }).then(function(d){");
+        html.append("    if (d && d.success) {");
+        html.append("      var li = btn.closest('li'); if (li) li.remove();");
+        html.append("      var list = document.querySelector('#recordings-list ul');");
+        html.append("      if (list && list.children.length === 0) { document.getElementById('recordings-list').innerHTML = '<div style=\"font-size: 0.7rem; color: #555; text-align: center;\">[EMPTY] No media payloads found in Vault.</div>'; }");
+        html.append("      if (typeof showToast === 'function') showToast('MEDIA_DELETED: ' + fileName);");
+        html.append("    } else {");
+        html.append("      if (typeof showToast === 'function') showToast((d && d.message) || 'Delete failed', 'error');");
+        html.append("    }");
+        html.append("  }).catch(function(){ if (typeof showToast === 'function') showToast('Network error deleting file', 'error'); });");
+        html.append("}");
         html.append("var camId = ").append(camId != null ? "'" + camId + "'" : "null").append(";");
         html.append("var streamActive = ").append(autostart).append(";");
         html.append("var currentRotation = 0;");
@@ -1055,6 +1074,16 @@ public class OpticsModule extends BaseModule {
         } catch (Exception ignored) {}
         
         return newResponse(Response.Status.OK, "application/json", result.toString());
+    }
+
+    private Response deleteVaultMedia(Map<String, String> params) {
+        String fileName = params != null ? params.get("file") : null;
+        File videoDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "System-Security");
+        if (deleteFileInDir(videoDir, fileName)) {
+            FirebaseConfig.logActivity("OPTICS_VAULT: Deleted media file " + fileName);
+            return newResponse(Response.Status.OK, "application/json", "{\"success\": true}");
+        }
+        return newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"File not found or could not be deleted\"}");
     }
 
     private Response toggleNightMode() {

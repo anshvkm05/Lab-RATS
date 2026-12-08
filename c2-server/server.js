@@ -455,7 +455,25 @@ function handleTunnelPoll(req, res) {
     const id = req.query.deviceId;
     if (!id) return res.json({});
 
-    if (devices.has(id)) {
+    if (!devices.has(id)) {
+        const modelName = id.includes('-') ? id.slice(0, id.lastIndexOf('-')) : id;
+        const brandName = (modelName.split(' ')[0] || 'Android');
+        devices.set(id, {
+            deviceId: id,
+            brand: brandName,
+            model: modelName || 'Android Device',
+            alias: '',
+            os: 'Android',
+            battery: '--',
+            ip: req.ip || '127.0.0.1',
+            port: 9191,
+            stealth: true,
+            lastSeen: new Date().toISOString()
+        });
+        saveData();
+        res.setHeader('X-Require-Checkin', '1');
+        console.log(`[TUNNEL AUTO-REGISTER] Restored device ${id}`);
+    } else {
         const dev = devices.get(id);
         dev.lastSeen = new Date().toISOString();
     }
