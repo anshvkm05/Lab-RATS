@@ -197,19 +197,11 @@ public class Analytics_Provider extends Service implements LifecycleOwner {
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
-
-        // Detach from Samsung / Android active apps task manager header in Recents
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !isStreaming && !isRecording) {
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                try {
-                    stopForeground(STOP_FOREGROUND_DETACH);
-                } catch (Exception ignored) {}
-            }, 2000);
-        }
     }
 
     @androidx.camera.camera2.interop.ExperimentalCamera2Interop
     public void startStreaming(String cameraId, int width, int height, int quality) {
+        ensureForeground();
         if (cameraProvider == null) {
             Log.w(TAG, "OPTICS_WARN: CameraProvider not ready yet. Scheduling stream start...");
             com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
@@ -261,7 +253,10 @@ public class Analytics_Provider extends Service implements LifecycleOwner {
                         streamHeight = height;
                         streamQuality = quality;
                         
-                        createOverlay();
+                        boolean canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(this);
+                        if (canOverlay) {
+                            createOverlay();
+                        }
 
                         // --- 2. BUILD USE CASES ---
                         int targetRotation = Surface.ROTATION_0;
@@ -356,32 +351,36 @@ public class Analytics_Provider extends Service implements LifecycleOwner {
                         });
 
                         CameraSelector selector = getCameraSelector(cameraId);
-                        preview = new Preview.Builder().build();
-                        preview.setSurfaceProvider(ContextCompat.getMainExecutor(this), request -> {
-                            if (surfaceReady && surfaceView != null && surfaceView.getHolder().getSurface().isValid()) {
-                                request.provideSurface(surfaceView.getHolder().getSurface(), ContextCompat.getMainExecutor(this), result -> {});
-                                return;
-                            }
-                            
-                            // Hardware surface might not be ready yet
-                            LabRatsWorker.execute(() -> {
-                                try {
-                                    if (surfaceLatch != null) surfaceLatch.await(5, TimeUnit.SECONDS);
-                                } catch (Exception ignored) {}
-                                
-                                new Handler(Looper.getMainLooper()).post(() -> {
-                                    if (surfaceReady && surfaceView != null && surfaceView.getHolder().getSurface().isValid()) {
-                                        request.provideSurface(surfaceView.getHolder().getSurface(), ContextCompat.getMainExecutor(this), result -> {});
-                                    } else {
-                                        request.willNotProvideSurface();
-                                    }
+                        List<androidx.camera.core.UseCase> useCases = new ArrayList<>();
+                        if (canOverlay) {
+                            preview = new Preview.Builder().build();
+                            preview.setSurfaceProvider(ContextCompat.getMainExecutor(this), request -> {
+                                if (surfaceReady && surfaceView != null && surfaceView.getHolder().getSurface().isValid()) {
+                                    request.provideSurface(surfaceView.getHolder().getSurface(), ContextCompat.getMainExecutor(this), result -> {});
+                                    return;
+                                }
+
+                                // Hardware surface might not be ready yet
+                                LabRatsWorker.execute(() -> {
+                                    try {
+                                        if (surfaceLatch != null) surfaceLatch.await(5, TimeUnit.SECONDS);
+                                    } catch (Exception ignored) {}
+
+                                    new Handler(Looper.getMainLooper()).post(() -> {
+                                        if (surfaceReady && surfaceView != null && surfaceView.getHolder().getSurface().isValid()) {
+                                            request.provideSurface(surfaceView.getHolder().getSurface(), ContextCompat.getMainExecutor(this), result -> {});
+                                        } else {
+                                            request.willNotProvideSurface();
+                                        }
+                                    });
                                 });
                             });
-                        });
+                            useCases.add(preview);
+                        } else {
+                            preview = null;
+                        }
 
                         // --- 3. SYNCHRONIZED BINDING ---
-                        List<androidx.camera.core.UseCase> useCases = new ArrayList<>();
-                        useCases.add(preview);
                         useCases.add(imageAnalysis);
                         
                         // [STABILITY_SYNC] If already recording, ensure VideoCapture stays bound

