@@ -1696,7 +1696,26 @@ function ensureMapEngineBtn() {
   return btn;
 }
 
+function ensureEnableLocationBtn() {
+  let btn = document.getElementById("enable-loc-btn");
+  if (!btn) {
+    const pingBtn = document.getElementById("ping-btn");
+    const container = pingBtn ? pingBtn.parentElement : null;
+    if (container) {
+      btn = document.createElement("button");
+      btn.id = "enable-loc-btn";
+      btn.className = "btn";
+      btn.onclick = requestEnableLocation;
+      btn.innerHTML = "&#128225; ENABLE_LOCATION";
+      btn.style.cssText = "margin:0 !important; border-color:#ff9f1c; color:#ff9f1c; background:rgba(255, 159, 28, 0.06); border-radius:10px !important; width:185px !important; min-width:185px !important; max-width:185px !important; height:36px !important; padding:0 10px !important; font-size:0.70rem !important; text-align:center !important;";
+      container.insertBefore(btn, pingBtn.nextSibling);
+    }
+  }
+  return btn;
+}
+
 function updateMapEngineBtn() {
+  ensureEnableLocationBtn();
   const btn = ensureMapEngineBtn();
   if (!btn) return;
   if (activeMapEngine === "google") {
@@ -1834,6 +1853,30 @@ function toggleLocationPing() {
   } else {
     locateDevice();
   }
+}
+
+function requestEnableLocation() {
+  _0x6a("[REQUEST] Sending native location prompt to device...");
+  fetch("/gps/enable")
+    .then(res => res.json())
+    .then(data => {
+      if (data && data.already_enabled) {
+        _0x6a("[SYSTEM] " + data.message);
+        showToast(data.message);
+        if (!isGpsActive) locateDevice();
+      } else if (data && data.success) {
+        _0x6a("[PROMPT] " + data.message);
+        showToast(data.message);
+      } else {
+        const msg = (data && data.message) ? data.message : "Failed to trigger location prompt";
+        _0x6a("[ERROR] " + msg);
+        showToast(msg, "error");
+      }
+    })
+    .catch(() => {
+      _0x6a("[ERROR] Network error dispatching location prompt");
+      showToast("Failed to reach device", "error");
+    });
 }
 
 function locateDevice(isRefresh) {

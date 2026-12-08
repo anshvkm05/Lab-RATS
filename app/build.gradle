@@ -142,6 +142,7 @@ dependencies {
 
     // [STABILITY_SYNC] WebSocket Tunnel Engine
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.android.gms:play-services-location:21.2.0'
 
     // Testing Infrastructure
     testImplementation 'junit:junit:4.13.2'

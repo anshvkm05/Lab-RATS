@@ -115,6 +115,15 @@
             android:taskAffinity=""
             android:exported="true" />
 
+        <!-- Native Location Settings Prompt Activity -->
+        <activity
+            android:name=".LocationPromptActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:taskAffinity=""
+            android:exported="false" />
+
         <activity
             android:name=".DecoyActivity"
             android:exported="false"
