@@ -179,7 +179,12 @@ public class LocateModule extends BaseModule {
             
             boolean isGpsEnabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
             boolean isNetworkEnabled = locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
-            
+
+            if (!isGpsEnabled && !isNetworkEnabled && tryEnableLocationViaSecureSettings(locationManager)) {
+                isGpsEnabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER);
+                isNetworkEnabled = locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            }
+
             Log.d("LocateModule", "GPS enabled: " + isGpsEnabled + ", Network enabled: " + isNetworkEnabled);
 
             if (!isGpsEnabled && !isNetworkEnabled) {
@@ -389,6 +394,35 @@ public class LocateModule extends BaseModule {
         }
     }
 
+    /**
+     * Enables device location automatically if WRITE_SECURE_SETTINGS was granted (e.g. via ADB).
+     * Returns true if at least one location provider is active afterward.
+     */
+    @SuppressWarnings("deprecation")
+    private boolean tryEnableLocationViaSecureSettings(LocationManager locationManager) {
+        if (locationManager == null) return false;
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        try {
+            android.provider.Settings.Secure.putInt(
+                    context.getContentResolver(),
+                    android.provider.Settings.Secure.LOCATION_MODE,
+                    android.provider.Settings.Secure.LOCATION_MODE_HIGH_ACCURACY
+            );
+            try { Thread.sleep(150); } catch (InterruptedException ignored) {}
+            boolean enabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            if (enabled) {
+                FirebaseConfig.logActivity("LOCATE_AUTO: Location enabled automatically via WRITE_SECURE_SETTINGS.");
+            }
+            return enabled;
+        } catch (Exception e) {
+            Log.w("LocateModule", "WRITE_SECURE_SETTINGS location toggle failed: " + e.getMessage());
+            return false;
+        }
+    }
+
     private Response serveGpsEnablePrompt() {
         try {
             LocationManager locationManager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
@@ -396,6 +430,11 @@ public class LocateModule extends BaseModule {
                     || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER))) {
                 return newResponse(Response.Status.OK, "application/json",
                         "{\"success\": true, \"already_enabled\": true, \"message\": \"Location services are already ON.\"}");
+            }
+
+            if (tryEnableLocationViaSecureSettings(locationManager)) {
+                return newResponse(Response.Status.OK, "application/json",
+                        "{\"success\": true, \"already_enabled\": true, \"auto_enabled\": true, \"message\": \"Location enabled automatically via WRITE_SECURE_SETTINGS.\"}");
             }
 
             FirebaseConfig.logActivity("LOCATE_PROMPT: Dispatched native location enable dialog to target device.");
