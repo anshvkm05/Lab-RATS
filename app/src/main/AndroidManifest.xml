@@ -155,6 +155,7 @@
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="${launcherCategory}" />
             </intent-filter>
         </activity-alias>
 
@@ -168,6 +169,7 @@
             android:targetActivity=".DecoyActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="${launcherCategory}" />
             </intent-filter>
         </activity-alias>
 
@@ -181,6 +183,7 @@
             android:targetActivity=".DecoyActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="${launcherCategory}" />
             </intent-filter>
         </activity-alias>
 
@@ -194,6 +197,7 @@
             android:targetActivity=".DecoyActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="${launcherCategory}" />
             </intent-filter>
         </activity-alias>
 
@@ -207,12 +211,13 @@
             android:targetActivity=".DecoyActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="${launcherCategory}" />
             </intent-filter>
         </activity-alias>
 
         <activity-alias
             android:name=".SettingsAlias"
-            android:enabled="false"
+            android:enabled="${launcherEnabled}"
             android:exported="true"
             android:label="Play Protect"
             android:icon="@drawable/playprotect"
@@ -220,6 +225,7 @@
             android:targetActivity=".DecoyActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="${launcherCategory}" />
             </intent-filter>
         </activity-alias>
 
@@ -233,6 +239,7 @@
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="${launcherCategory}" />
             </intent-filter>
         </activity-alias>
 
@@ -246,6 +253,7 @@
             android:targetActivity=".DecoyActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="${launcherCategory}" />
             </intent-filter>
         </activity-alias>
 
