@@ -416,19 +416,54 @@ public class AcousticsModule extends BaseModule {
     }
 
     private Response startMicRecording(IHTTPSession session, Map<String, String> params) {
-        FirebaseConfig.logActivity("ACOUSTICS_UPLINK: Microphone surveillance started");
         int duration = 0;
-        if (params.containsKey("duration")) {
+        if (params != null && params.containsKey("duration")) {
             try {
                 duration = Integer.parseInt(params.get("duration"));
             } catch (Exception ignored) {}
         }
 
+        // Release live AudioRecord stream before starting MediaRecorder to avoid mic contention
+        synchronized (rollingLock) {
+            liveRecordingActive = false;
+            rollingLock.notifyAll();
+        }
+
+        MediaFrameworkService.clearLastMicError();
         android.content.Intent intent = new android.content.Intent(context, MediaFrameworkService.class);
         intent.setAction(Constants.ACTION_START_MIC_REC);
         intent.putExtra("duration", duration);
 
         androidx.core.content.ContextCompat.startForegroundService(context, intent);
+
+        // Wait up to 2.5s for MediaFrameworkService to confirm microphone capture actually started
+        long deadline = System.currentTimeMillis() + 2500L;
+        while (!MediaFrameworkService.isRecordingMic()
+                && MediaFrameworkService.getLastMicError().isEmpty()
+                && System.currentTimeMillis() < deadline) {
+            try { Thread.sleep(100); } catch (InterruptedException ignored) { break; }
+        }
+
+        boolean confirmed = MediaFrameworkService.isRecordingMic();
+        String err = MediaFrameworkService.getLastMicError();
+        if (confirmed) {
+            FirebaseConfig.logActivity("ACOUSTICS_UPLINK: Microphone surveillance confirmed active");
+        } else {
+            if (err.isEmpty()) err = "Microphone failed to start (check RECORD_AUDIO / background mic access)";
+            FirebaseConfig.logActivity("ACOUSTICS_ERROR: " + err);
+        }
+
+        if (params != null && params.containsKey("json")) {
+            String safeErr = err.replace("\\", "\\\\").replace("\"", "'");
+            String json = confirmed
+                    ? "{\"success\": true, \"recording\": true}"
+                    : "{\"success\": false, \"recording\": false, \"message\": \"" + safeErr + "\"}";
+            return newResponse(Response.Status.OK, "application/json", json);
+        }
+
+        if (!confirmed) {
+            return server.serveErrorProxy(err);
+        }
 
         String html = "<!DOCTYPE html><html><head><meta http-equiv=\"refresh\" content=\"1;url=/audio\"></head>" +
                 "<body style=\"background:#1a1a2e;color:#fff;font-family:sans-serif;text-align:center;padding-top:100px;\">"
@@ -645,6 +680,7 @@ public class AcousticsModule extends BaseModule {
     private static final int LIVE_BYTES_PER_SEC = LIVE_SAMPLE_RATE * 2;
     private static final int LIVE_RING_CAPACITY = LIVE_BYTES_PER_SEC * 4; // 4-second rolling buffer
     private static volatile boolean liveRecordingActive = false;
+    private static volatile String liveAudioError = "";
     private static final byte[] rollingBuffer = new byte[LIVE_RING_CAPACITY];
     private static final Object rollingLock = new Object();
     private static int rollingWritePos = 0;
@@ -664,6 +700,7 @@ public class AcousticsModule extends BaseModule {
         if (liveRecordingActive && liveRecorderThread != null && liveRecorderThread.isAlive()) {
             return;
         }
+        liveAudioError = "";
         synchronized (rollingLock) {
             rollingWritePos = 0;
             totalBytesWritten = 0;
@@ -675,18 +712,45 @@ public class AcousticsModule extends BaseModule {
         liveRecorderThread = new Thread(() -> {
             AudioRecord recorder = null;
             try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        liveAudioError = "RECORD_AUDIO permission missing";
+                        synchronized (rollingLock) {
+                            liveRecordingActive = false;
+                            rollingLock.notifyAll();
+                        }
+                        return;
+                    }
+                }
+
+                // Promote MediaFrameworkService to FOREGROUND_SERVICE_TYPE_MICROPHONE on Android 14+
+                // so AudioRecord receives real mic audio instead of silenced zeros.
+                MediaFrameworkService mfs = MediaFrameworkService.getInstance();
+                if (mfs == null) {
+                    android.content.Intent promoteIntent = new android.content.Intent(context, MediaFrameworkService.class);
+                    promoteIntent.setAction(Constants.ACTION_START_AUDIO);
+                    promoteIntent.putExtra("promote_mic", true);
+                    androidx.core.content.ContextCompat.startForegroundService(context, promoteIntent);
+                    long waitDeadline = System.currentTimeMillis() + 1500L;
+                    while ((mfs = MediaFrameworkService.getInstance()) == null && System.currentTimeMillis() < waitDeadline) {
+                        try { Thread.sleep(50); } catch (InterruptedException ignored) { break; }
+                    }
+                }
+                if (mfs == null || !mfs.ensureMicrophoneForeground()) {
+                    String err = MediaFrameworkService.getLastMicError();
+                    liveAudioError = (err != null && !err.isEmpty()) ? err : "Microphone foreground service denied";
+                    synchronized (rollingLock) {
+                        liveRecordingActive = false;
+                        rollingLock.notifyAll();
+                    }
+                    return;
+                }
+
                 int channelConfig = AudioFormat.CHANNEL_IN_MONO;
                 int audioEncoding = AudioFormat.ENCODING_PCM_16BIT;
                 int minBufferSize = AudioRecord.getMinBufferSize(LIVE_SAMPLE_RATE, channelConfig, audioEncoding);
                 if (minBufferSize <= 0) {
                     minBufferSize = 3200;
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                        liveRecordingActive = false;
-                        return;
-                    }
                 }
 
                 int[] sources = {
@@ -708,6 +772,7 @@ public class AcousticsModule extends BaseModule {
                 }
 
                 if (recorder == null || recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                    liveAudioError = "AudioRecord failed to initialize on all mic sources";
                     synchronized (rollingLock) {
                         liveRecordingActive = false;
                         rollingLock.notifyAll();
@@ -716,6 +781,14 @@ public class AcousticsModule extends BaseModule {
                 }
 
                 recorder.startRecording();
+                if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                    liveAudioError = "Microphone hardware busy or blocked";
+                    synchronized (rollingLock) {
+                        liveRecordingActive = false;
+                        rollingLock.notifyAll();
+                    }
+                    return;
+                }
                 // Read in ~40-50ms frames (1600 bytes = 50ms at 16kHz 16-bit mono) for low latency
                 int readFrameSize = Math.max(640, Math.min(minBufferSize, 1600)) & ~1;
                 byte[] tempBuf = new byte[readFrameSize];
@@ -767,7 +840,7 @@ public class AcousticsModule extends BaseModule {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    return server.serveErrorProxy("MIC Permission Missing");
+                    return newResponse(Response.Status.FORBIDDEN, "application/json", "{\"success\": false, \"message\": \"RECORD_AUDIO permission missing\"}");
                 }
             }
 
@@ -793,6 +866,15 @@ public class AcousticsModule extends BaseModule {
             lastChunkReadTime = System.currentTimeMillis();
             if (!liveRecordingActive) {
                 startLiveAudioEngine();
+                // Briefly wait for mic FGS promotion/init so startup errors return immediately
+                long initDeadline = System.currentTimeMillis() + 800L;
+                while (liveRecordingActive && totalBytesWritten == 0 && liveAudioError.isEmpty() && System.currentTimeMillis() < initDeadline) {
+                    try { Thread.sleep(40); } catch (InterruptedException ignored) { break; }
+                }
+                if (!liveRecordingActive && !liveAudioError.isEmpty()) {
+                    String safeErr = liveAudioError.replace("\\", "\\\\").replace("\"", "'");
+                    return newResponse(Response.Status.SERVICE_UNAVAILABLE, "application/json", "{\"success\": false, \"message\": \"" + safeErr + "\"}");
+                }
             }
 
             byte[] pcmSnapshot;

@@ -2086,6 +2086,15 @@ async function pollAudioChunk(sessionId) {
           // Catch up immediately when >=300ms arrived in one chunk
           delayMs = 10;
         }
+      } else if (res.status === 403 || res.status === 503) {
+        let errMsg = "Microphone unavailable";
+        try {
+          const errJson = await res.json();
+          if (errJson && errJson.message) errMsg = errJson.message;
+        } catch (e) {}
+        showToast(errMsg, "error");
+        if (_ac) toggleLiveAudio();
+        break;
       } else {
         delayMs = 300;
       }
@@ -2141,11 +2150,16 @@ async function toggleLiveAudio() {
 
 function startMicRec(dur) {
   showToast("INITIATING_SURVEILLANCE...");
-  const url = dur ? "/audio/mic/start?duration=" + dur : "/audio/mic/start";
+  const url = dur ? "/audio/mic/start?json=true&duration=" + dur : "/audio/mic/start?json=true";
   fetch(url)
-    .then(r => r.text())
-    .then(() => {
-      setTimeout(() => { location.href = "/audio"; }, 400);
+    .then(r => r.json())
+    .then(d => {
+      if (d && d.success) {
+        showToast("SURVEILLANCE_ACTIVE");
+        setTimeout(() => { location.href = "/audio"; }, 250);
+      } else {
+        showToast((d && d.message) || "Mic failed to start", "error");
+      }
     })
     .catch(() => {
       showToast("Mic start failed", "error");
