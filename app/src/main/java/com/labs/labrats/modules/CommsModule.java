@@ -120,6 +120,7 @@ public class CommsModule extends BaseModule {
 
         int page = 1;
         int limit = 50;
+        boolean deletedOnly = "deleted".equalsIgnoreCase(params.get("filter"));
         try {
             if (params.containsKey("page")) {
                 page = Integer.parseInt(params.get("page"));
@@ -128,57 +129,46 @@ public class CommsModule extends BaseModule {
         } catch (Exception e) { page = 1; }
         int offset = (page - 1) * limit;
 
-        Cursor cursor = null;
         try {
-            String[] projection = new String[] {
-                    CallLog.Calls._ID,
-                    CallLog.Calls.NUMBER,
-                    CallLog.Calls.CACHED_NAME,
-                    CallLog.Calls.TYPE,
-                    CallLog.Calls.DATE,
-                    CallLog.Calls.DURATION
-            };
+            com.labs.labrats.CallLogArchive.syncFromDevice(context);
+            int allCount = com.labs.labrats.CallLogArchive.getCount(context, false);
+            int deletedCount = com.labs.labrats.CallLogArchive.getCount(context, true);
+            int totalCount = deletedOnly ? deletedCount : allCount;
+            int totalPages = totalCount > 0 ? (int) Math.ceil((double) totalCount / limit) : 1;
+            if (page > totalPages) {
+                page = totalPages;
+                offset = (page - 1) * limit;
+            }
 
-            String sortOrder = CallLog.Calls.DATE + " DESC";
+            html.append("<div style=\"display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:15px;\">");
+            html.append("<p style=\"color: #888; margin:0; font-size: 0.72rem;\">Total: ").append(allCount)
+                    .append(" calls");
+            if (deletedCount > 0) {
+                html.append(" &nbsp;|&nbsp; <span style=\"color:#ff4d4d; font-weight:bold;\">").append(deletedCount).append(" deleted on device</span>");
+            }
+            html.append(" &nbsp;|&nbsp; Page ").append(page).append(" of ").append(totalPages).append("</p>");
+            html.append("<div style=\"display:flex; gap:8px;\">");
+            html.append("<a href=\"/calls\" class=\"btn btn-small\" style=\"margin:0; ").append(!deletedOnly ? "border-color:var(--neon-cyan); color:var(--neon-cyan); background:rgba(0,242,255,0.12);" : "opacity:0.75;").append("\">ALL (").append(allCount).append(")</a>");
+            html.append("<a href=\"/calls?filter=deleted\" class=\"btn btn-small\" style=\"margin:0; ").append(deletedOnly ? "border-color:var(--danger); color:#ff4d4d; background:rgba(255,49,49,0.18);" : "border-color:var(--danger); color:#ff4d4d; opacity:0.8;").append("\">DELETED (").append(deletedCount).append(")</a>");
+            html.append("</div></div>");
 
-            cursor = context.getContentResolver().query(
-                    CallLog.Calls.CONTENT_URI,
-                    projection,
-                    null,
-                    null,
-                    sortOrder);
+            java.util.List<com.labs.labrats.CallLogArchive.CallRecord> records =
+                    com.labs.labrats.CallLogArchive.getPage(context, deletedOnly, limit, offset);
 
-            if (cursor != null && cursor.getCount() > 0) {
-                int totalCount = cursor.getCount();
-                int totalPages = (int) Math.ceil((double) totalCount / limit);
-
-                html.append("<p style=\"color: #888; margin-bottom: 15px; font-size: 0.7rem;\">Total: ").append(totalCount)
-                        .append(" calls | Page ").append(page).append(" of ").append(totalPages).append("</p>");
-
+            if (!records.isEmpty()) {
                 html.append("<div style=\"overflow-x: auto;\">");
                 html.append("<table>");
                 html.append("<thead><tr>");
                 html.append("<th>Type</th><th>Contact</th><th>Number</th><th>Date</th><th>Duration</th><th>Action</th>");
                 html.append("</tr></thead><tbody>");
 
-                int count = 0;
-                int skipped = 0;
-
-                while (cursor.moveToNext()) {
-                    if (skipped < offset) { skipped++; continue; }
-                    if (count >= limit) break;
-
-                    int numberIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER);
-                    int nameIdx = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME);
-                    int typeIdx = cursor.getColumnIndex(CallLog.Calls.TYPE);
-                    int dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE);
-                    int durationIdx = cursor.getColumnIndex(CallLog.Calls.DURATION);
-
-                    String number = numberIdx >= 0 ? cursor.getString(numberIdx) : "Unknown";
-                    String name = nameIdx >= 0 ? cursor.getString(nameIdx) : null;
-                    int type = typeIdx >= 0 ? cursor.getInt(typeIdx) : 0;
-                    long date = dateIdx >= 0 ? cursor.getLong(dateIdx) : 0;
-                    int duration = durationIdx >= 0 ? cursor.getInt(durationIdx) : 0;
+                SimpleDateFormat dateFmt = new SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault());
+                for (com.labs.labrats.CallLogArchive.CallRecord rec : records) {
+                    String number = rec.number != null ? rec.number : "Unknown";
+                    String name = rec.name;
+                    int type = rec.type;
+                    long date = rec.date;
+                    int duration = rec.duration;
 
                     String typeIcon, typeClass;
                     switch (type) {
@@ -196,48 +186,59 @@ public class CommsModule extends BaseModule {
                             typeIcon = "&#128222; Other"; typeClass = "";
                     }
 
-                    html.append("<tr>");
-                    html.append("<td class=\"").append(typeClass).append("\" style=\"font-size:0.75rem;\">").append(typeIcon).append("</td>");
-                    html.append("<td style=\"font-size:0.75rem;\">").append(name != null && !name.isEmpty() ? escapeHtml(name) : "-")
+                    String rowStyle = rec.deleted
+                            ? " style=\"background: rgba(255, 49, 49, 0.14); border-left: 3px solid var(--danger);\""
+                            : "";
+                    String deletedBadge = rec.deleted
+                            ? "<div style=\"margin-top:4px;\"><span style=\"display:inline-block; padding:2px 6px; border-radius:4px; background:rgba(255,49,49,0.22); border:1px solid var(--danger); color:#ff4d4d; font-size:0.6rem; font-weight:bold; letter-spacing:0.5px;\">IT IS DELETED</span></div>"
+                            : "";
+
+                    html.append("<tr").append(rowStyle).append(">");
+                    html.append("<td class=\"").append(typeClass).append("\" style=\"font-size:0.75rem;\">").append(typeIcon).append(deletedBadge).append("</td>");
+                    html.append("<td style=\"font-size:0.75rem;").append(rec.deleted ? " color:#ff8080;" : "").append("\">").append(name != null && !name.isEmpty() ? escapeHtml(name) : "-")
                             .append("</td>");
-                    html.append("<td style=\"font-size:0.75rem;\">").append(number != null ? escapeHtml(number) : "Unknown").append("</td>");
-                    html.append("<td style=\"font-size:0.75rem;\">").append(
-                            new SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(new Date(date)))
-                            .append("</td>");
+                    html.append("<td style=\"font-size:0.75rem;").append(rec.deleted ? " color:#ff8080;" : "").append("\">").append(escapeHtml(number)).append("</td>");
+                    html.append("<td style=\"font-size:0.75rem;\">").append(dateFmt.format(new Date(date)));
+                    if (rec.deleted && rec.deletedAt > 0) {
+                        html.append("<div style=\"font-size:0.62rem; color:#ff6b6b; margin-top:2px;\">Deleted: ").append(dateFmt.format(new Date(rec.deletedAt))).append("</div>");
+                    }
+                    html.append("</td>");
                     html.append("<td style=\"font-size:0.75rem;\">").append(FirebaseConfig.formatDuration(duration)).append("</td>");
                     html.append("<td style=\"white-space: nowrap;\">");
-                    if (number != null && !number.equals("Unknown")) {
+                    if (!number.equals("Unknown")) {
                         html.append("<button onclick=\"initiateCellularCall('").append(escapeHtml(number)).append("')\" class=\"btn btn-small\" style=\"border-color: var(--neon-green); color: var(--neon-green); background: rgba(57, 255, 20, 0.05); min-width: 60px; padding: 5px 10px; margin: 0; font-size:0.6rem;\">CALL</button>");
                     }
                     html.append("</td>");
                     html.append("</tr>");
-
-                    count++;
                 }
 
                 html.append("</tbody></table>");
                 html.append("</div>");
 
                 if (totalPages > 1) {
+                    String filterParam = deletedOnly ? "&filter=deleted" : "";
                     html.append("<div class=\"pagination\" style=\"flex-direction: column; gap: 15px;\">");
                     html.append("<div style=\"display: flex; gap: 5px; justify-content: center; flex-wrap: wrap;\">");
                     if (page > 1) {
-                        html.append("<a href=\"/calls?page=1\">First</a>");
-                        html.append("<a href=\"/calls?page=").append(page - 1).append("\">&#8592; Prev</a>");
+                        html.append("<a href=\"/calls?page=1").append(filterParam).append("\">First</a>");
+                        html.append("<a href=\"/calls?page=").append(page - 1).append(filterParam).append("\">&#8592; Prev</a>");
                     }
                     int startPage = Math.max(1, page - 2);
                     int endPage = Math.min(totalPages, page + 2);
                     for (int i = startPage; i <= endPage; i++) {
                         String active = (i == page) ? "class=\"active\"" : "";
-                        html.append("<a ").append(active).append(" href=\"/calls?page=").append(i).append("\">").append(i).append("</a>");
+                        html.append("<a ").append(active).append(" href=\"/calls?page=").append(i).append(filterParam).append("\">").append(i).append("</a>");
                     }
                     if (page < totalPages) {
-                        html.append("<a href=\"/calls?page=").append(page + 1).append("\">Next &#8594;</a>");
-                        html.append("<a href=\"/calls?page=").append(totalPages).append("\">Last</a>");
+                        html.append("<a href=\"/calls?page=").append(page + 1).append(filterParam).append("\">Next &#8594;</a>");
+                        html.append("<a href=\"/calls?page=").append(totalPages).append(filterParam).append("\">Last</a>");
                     }
                     html.append("</div>");
 
                     html.append("<form action=\"/calls\" method=\"get\" style=\"display: flex; gap: 10px; justify-content: center; align-items: center;\">");
+                    if (deletedOnly) {
+                        html.append("<input type=\"hidden\" name=\"filter\" value=\"deleted\">");
+                    }
                     html.append("<span style=\"font-size: 0.8rem; color: #888;\">Jump to:</span>");
                     html.append("<input type=\"number\" name=\"page\" min=\"1\" max=\"").append(totalPages).append("\" value=\"").append(page).append("\" style=\"width: 60px; background: rgba(0,0,0,0.5); border: 1px solid var(--neon-cyan); color: white; padding: 5px; border-radius: 8px; text-align: center;\">");
                     html.append("<button type=\"submit\" class=\"btn btn-small\">GO</button>");
@@ -245,7 +246,9 @@ public class CommsModule extends BaseModule {
                     html.append("</div>");
                 }
             } else {
-                html.append("<div class=\"empty-state\"><div class=\"icon\">&#128222;</div><p>No call logs found</p></div>");
+                html.append("<div class=\"empty-state\"><div class=\"icon\">&#128222;</div><p>")
+                    .append(deletedOnly ? "No deleted call logs detected yet" : "No call logs found")
+                    .append("</p></div>");
             }
         } catch (SecurityException e) {
             html.append("<div class=\"empty-state\"><div class=\"icon\">&#128274;</div>");
@@ -259,8 +262,6 @@ public class CommsModule extends BaseModule {
             html.append("<p style=\"margin-top: 10px; font-size: 0.9rem;\">").append(escapeHtml(e.getMessage()))
                     .append("</p>");
             html.append("</div>");
-        } finally {
-            if (cursor != null) cursor.close();
         }
 
         // Close Card 2 (RECENT CALL LOGS)

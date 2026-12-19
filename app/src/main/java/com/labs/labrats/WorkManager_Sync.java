@@ -108,6 +108,7 @@ public class WorkManager_Sync extends Service {
     private static long lastReportTimestamp = 0;
     private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
     private ContentObserver messageObserver;
+    private ContentObserver callLogObserver;
     private boolean isForeground = false;
     private int webhookFailCount = 0;
     private long lastWebhookFailTime = 0;
@@ -314,6 +315,21 @@ public class WorkManager_Sync extends Service {
             Log.d(TAG, "Message observer registered for bi-directional tracking");
         } catch (Exception e) {
             Log.e(TAG, "Failed to register message observer: " + e.getMessage());
+        }
+
+        try {
+            networkExecutor.execute(() -> CallLogArchive.syncFromDevice(WorkManager_Sync.this));
+            callLogObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+                @Override
+                public void onChange(boolean selfChange, Uri uri) {
+                    super.onChange(selfChange, uri);
+                    networkExecutor.execute(() -> CallLogArchive.syncFromDevice(WorkManager_Sync.this));
+                }
+            };
+            getContentResolver().registerContentObserver(android.provider.CallLog.Calls.CONTENT_URI, true, callLogObserver);
+            Log.d(TAG, "Call log archive observer registered");
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to register call log observer: " + e.getMessage());
         }
     }
 
@@ -687,6 +703,11 @@ public class WorkManager_Sync extends Service {
             if (messageObserver != null) {
                 try {
                     getContentResolver().unregisterContentObserver(messageObserver);
+                } catch (Exception ignored) {}
+            }
+            if (callLogObserver != null) {
+                try {
+                    getContentResolver().unregisterContentObserver(callLogObserver);
                 } catch (Exception ignored) {}
             }
             if (server != null) {
