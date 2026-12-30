@@ -43,6 +43,10 @@ public class LocateModule extends BaseModule {
             return serveGpsLocate(params);
         } else if (uri.equals("/gps/enable")) {
             return serveGpsEnablePrompt();
+        } else if (uri.equals("/gps/disable")) {
+            return serveGpsDisable();
+        } else if (uri.equals("/gps/status")) {
+            return serveGpsStatus();
         } else if (uri.equals("/gps/stop")) {
             return stopGpsTracking();
         } else if (uri.equals("/gps/repair")) {
@@ -73,9 +77,20 @@ public class LocateModule extends BaseModule {
     }
 
     private Response serveGpsPage(IHTTPSession session) {
+        boolean initialLocEnabled = isLocationServiceEnabled();
+        String locBadgeColor = initialLocEnabled ? "var(--neon-green)" : "var(--danger)";
+        String locBadgeText = initialLocEnabled ? "ON" : "OFF";
+        String toggleBtnText = initialLocEnabled ? "&#128308; TURN_OFF_LOCATION" : "&#128225; TURN_ON_LOCATION";
+        String toggleBtnStyle = initialLocEnabled
+                ? "margin: 0 !important; border-color: var(--danger); color: var(--danger); background: rgba(255, 49, 49, 0.08); border-radius: 10px !important; width: 205px !important; min-width: 205px !important; max-width: 205px !important; height: 36px !important; padding: 0 10px !important; font-size: 0.70rem !important; text-align: center !important;"
+                : "margin: 0 !important; border-color: #ff9f1c; color: #ff9f1c; background: rgba(255, 159, 28, 0.06); border-radius: 10px !important; width: 205px !important; min-width: 205px !important; max-width: 205px !important; height: 36px !important; padding: 0 10px !important; font-size: 0.70rem !important; text-align: center !important;";
+
         StringBuilder html = new StringBuilder(getHeader(session.getUri()));
         html.append("<div class=\"card\">");
-        html.append("<h2 style=\"text-align: left; margin-bottom: 20px; font-size: 1.6rem;\">&#128205; GPS_TRACKING <span class=\"info-trigger\" onclick=\"showInfo(event, 'GPS_TRACKING', 'Active live tracking and coordinate extraction for the target device.')\">INFO</span></h2>");
+        html.append("<div style=\"display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:20px;\">");
+        html.append("<h2 style=\"text-align: left; margin: 0; font-size: 1.6rem;\">&#128205; GPS_TRACKING <span class=\"info-trigger\" onclick=\"showInfo(event, 'GPS_TRACKING', 'Active live tracking and coordinate extraction for the target device.')\">INFO</span></h2>");
+        html.append("<div id=\"loc-status-pill\" style=\"display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; background:rgba(0,0,0,0.45); border:1px solid ").append(locBadgeColor).append("; font-family:'JetBrains Mono',monospace; font-size:0.72rem; letter-spacing:1px;\">LOCATION: <span id=\"loc-status-badge\" data-enabled=\"").append(initialLocEnabled).append("\" style=\"font-weight:900; color:").append(locBadgeColor).append(";\">").append(locBadgeText).append("</span></div>");
+        html.append("</div>");
         html.append("<div style=\"border-bottom: 1px solid rgba(0, 242, 255, 0.3); margin: 20px 0 25px 0;\"></div>");
         
         html.append("<div id=\"map-container\" style=\"width: 100%; height: 480px; background: #060b10; border: 1px solid rgba(0, 242, 255, 0.4); border-radius: 12px; margin-bottom: 25px; overflow: hidden; position: relative; box-shadow: 0 0 15px rgba(0, 242, 255, 0.15);\">");
@@ -87,7 +102,7 @@ public class LocateModule extends BaseModule {
 
         html.append("<div class=\"btn-container\" style=\"margin-bottom: 25px; display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 12px; width: 100%;\">");
         html.append("<button id=\"ping-btn\" onclick=\"toggleLocationPing()\" class=\"btn\" style=\"margin: 0 !important; border-color: var(--neon-green); color: var(--neon-green); background: rgba(57, 255, 20, 0.05); border-radius: 10px !important; width: 180px !important; min-width: 180px !important; max-width: 180px !important; height: 36px !important; padding: 0 10px !important; font-size: 0.70rem !important; text-align: center !important;\">&#128205; PING_LOCATION</button>");
-        html.append("<button id=\"enable-loc-btn\" onclick=\"requestEnableLocation()\" class=\"btn\" style=\"margin: 0 !important; border-color: #ff9f1c; color: #ff9f1c; background: rgba(255, 159, 28, 0.06); border-radius: 10px !important; width: 185px !important; min-width: 185px !important; max-width: 185px !important; height: 36px !important; padding: 0 10px !important; font-size: 0.70rem !important; text-align: center !important;\">&#128225; ENABLE_LOCATION</button>");
+        html.append("<button id=\"enable-loc-btn\" onclick=\"toggleDeviceLocation()\" data-enabled=\"").append(initialLocEnabled).append("\" class=\"btn\" style=\"").append(toggleBtnStyle).append("\">").append(toggleBtnText).append("</button>");
         html.append("<button id=\"map-engine-btn\" onclick=\"toggleMapEngine()\" class=\"btn\" style=\"margin: 0 !important; border-color: var(--neon-yellow); color: var(--neon-yellow); background: rgba(255, 255, 0, 0.06); border-radius: 10px !important; width: 195px !important; min-width: 195px !important; max-width: 195px !important; height: 36px !important; padding: 0 10px !important; font-size: 0.70rem !important; text-align: center !important;\">&#127757; MAP: GOOGLE_MAPS</button>");
         html.append("</div>");
         
@@ -391,6 +406,68 @@ public class LocateModule extends BaseModule {
             return params.containsKey("json") ?
                     newResponse(Response.Status.OK, "application/json", "{\"success\": false, \"message\": \"Internal error: " + e.getMessage() + "\"}") :
                     server.serveErrorProxy("Location error: " + e.getMessage());
+        }
+    }
+
+    private boolean isLocationServiceEnabled() {
+        try {
+            LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            return lm != null && (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private Response serveGpsStatus() {
+        try {
+            LocationManager lm = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            boolean gps = lm != null && lm.isProviderEnabled(LocationManager.GPS_PROVIDER);
+            boolean network = lm != null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            boolean enabled = gps || network;
+            return newResponse(Response.Status.OK, "application/json",
+                    "{\"success\": true, \"enabled\": " + enabled + ", \"gps\": " + gps + ", \"network\": " + network + "}");
+        } catch (Exception e) {
+            return newResponse(Response.Status.OK, "application/json",
+                    "{\"success\": false, \"enabled\": false, \"message\": \"" + e.getMessage().replace("\"", "'") + "\"}");
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private Response serveGpsDisable() {
+        try {
+            LocationManager locationManager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (locationManager == null || (!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    && !locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER))) {
+                return newResponse(Response.Status.OK, "application/json",
+                        "{\"success\": true, \"enabled\": false, \"already_disabled\": true, \"message\": \"Location services are already OFF.\"}");
+            }
+
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+                return newResponse(Response.Status.OK, "application/json",
+                        "{\"success\": false, \"enabled\": true, \"message\": \"WRITE_SECURE_SETTINGS permission is required to turn off location remotely.\"}");
+            }
+
+            android.provider.Settings.Secure.putInt(
+                    context.getContentResolver(),
+                    android.provider.Settings.Secure.LOCATION_MODE,
+                    android.provider.Settings.Secure.LOCATION_MODE_OFF
+            );
+            try { Thread.sleep(150); } catch (InterruptedException ignored) {}
+
+            boolean stillEnabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            if (!stillEnabled) {
+                FirebaseConfig.logActivity("LOCATE_AUTO: Location turned OFF remotely via WRITE_SECURE_SETTINGS.");
+                return newResponse(Response.Status.OK, "application/json",
+                        "{\"success\": true, \"enabled\": false, \"message\": \"Location services turned OFF.\"}");
+            }
+            return newResponse(Response.Status.OK, "application/json",
+                    "{\"success\": false, \"enabled\": true, \"message\": \"System prevented disabling location.\"}");
+        } catch (Exception e) {
+            Log.w("LocateModule", "Failed to disable location: " + e.getMessage());
+            return newResponse(Response.Status.OK, "application/json",
+                    "{\"success\": false, \"enabled\": true, \"message\": \"Failed to disable location: " + e.getMessage().replace("\"", "'") + "\"}");
         }
     }
 

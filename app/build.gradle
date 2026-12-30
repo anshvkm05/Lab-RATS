@@ -36,7 +36,7 @@ android {
 
         minSdk 21
         targetSdk 34
-        versionCode 626
+        versionCode 627
         versionName "2.1.0"
         multiDexEnabled true
         

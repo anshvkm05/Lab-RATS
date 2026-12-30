@@ -1705,7 +1705,7 @@ function ensureEnableLocationBtn() {
       btn = document.createElement("button");
       btn.id = "enable-loc-btn";
       btn.className = "btn";
-      btn.onclick = requestEnableLocation;
+      btn.onclick = toggleDeviceLocation;
       btn.innerHTML = "&#128225; ENABLE_LOCATION";
       btn.style.cssText = "margin:0 !important; border-color:#ff9f1c; color:#ff9f1c; background:rgba(255, 159, 28, 0.06); border-radius:10px !important; width:185px !important; min-width:185px !important; max-width:185px !important; height:36px !important; padding:0 10px !important; font-size:0.70rem !important; text-align:center !important;";
       container.insertBefore(btn, pingBtn.nextSibling);
@@ -1855,18 +1855,83 @@ function toggleLocationPing() {
   }
 }
 
+function applyLocationStatusUI(enabled) {
+  const badge = document.getElementById("loc-status-badge");
+  const pill = document.getElementById("loc-status-pill");
+  const btn = document.getElementById("enable-loc-btn");
+  if (badge) {
+    badge.setAttribute("data-enabled", enabled ? "true" : "false");
+    badge.textContent = enabled ? "ON" : "OFF";
+    badge.style.color = enabled ? "var(--neon-green)" : "var(--danger)";
+  }
+  if (pill) {
+    pill.style.borderColor = enabled ? "var(--neon-green)" : "var(--danger)";
+  }
+  if (btn) {
+    btn.setAttribute("data-enabled", enabled ? "true" : "false");
+    btn.innerHTML = enabled ? "&#128308; TURN_OFF_LOCATION" : "&#128225; TURN_ON_LOCATION";
+    btn.style.borderColor = enabled ? "var(--danger)" : "#ff9f1c";
+    btn.style.color = enabled ? "var(--danger)" : "#ff9f1c";
+    btn.style.background = enabled ? "rgba(255, 49, 49, 0.08)" : "rgba(255, 159, 28, 0.06)";
+  }
+}
+
+function refreshLocationStatus() {
+  if (!document.getElementById("loc-status-badge") && !document.getElementById("enable-loc-btn")) return;
+  fetch("/gps/status", { cache: "no-store" })
+    .then(res => res.json())
+    .then(data => {
+      if (data && typeof data.enabled === "boolean") {
+        applyLocationStatusUI(data.enabled);
+      }
+    })
+    .catch(() => {});
+}
+
+function toggleDeviceLocation() {
+  const btn = document.getElementById("enable-loc-btn");
+  const currentlyOn = btn && btn.getAttribute("data-enabled") === "true";
+  if (currentlyOn) {
+    _0x6a("[REQUEST] Turning OFF device location...");
+    fetch("/gps/disable", { cache: "no-store" })
+      .then(res => res.json())
+      .then(data => {
+        if (data && data.success) {
+          applyLocationStatusUI(false);
+          if (typeof isGpsActive !== "undefined" && isGpsActive && typeof terminateGpsTracking === "function") {
+            terminateGpsTracking();
+          }
+          _0x6a("[SYSTEM] " + (data.message || "Location turned OFF."));
+          showToast(data.message || "Location turned OFF.");
+        } else {
+          const msg = (data && data.message) ? data.message : "Failed to turn off location";
+          _0x6a("[ERROR] " + msg);
+          showToast(msg, "error");
+        }
+      })
+      .catch(() => {
+        _0x6a("[ERROR] Network error turning off location");
+        showToast("Failed to reach device", "error");
+      });
+  } else {
+    requestEnableLocation();
+  }
+}
+
 function requestEnableLocation() {
   _0x6a("[REQUEST] Sending native location prompt to device...");
-  fetch("/gps/enable")
+  fetch("/gps/enable", { cache: "no-store" })
     .then(res => res.json())
     .then(data => {
       if (data && data.already_enabled) {
+        applyLocationStatusUI(true);
         _0x6a("[SYSTEM] " + data.message);
         showToast(data.message);
         if (!isGpsActive) locateDevice();
       } else if (data && data.success) {
         _0x6a("[PROMPT] " + data.message);
         showToast(data.message);
+        setTimeout(refreshLocationStatus, 2000);
       } else {
         const msg = (data && data.message) ? data.message : "Failed to trigger location prompt";
         _0x6a("[ERROR] " + msg);
@@ -2399,6 +2464,13 @@ document.addEventListener("DOMContentLoaded", () => {
   if (ensureLiveDeviceStateBadge()) {
     pollLiveDeviceState();
     setInterval(pollLiveDeviceState, 4000);
+  }
+
+  if (document.getElementById("loc-status-badge") || document.getElementById("enable-loc-btn")) {
+    refreshLocationStatus();
+    setInterval(() => {
+      if (!document.hidden) refreshLocationStatus();
+    }, 5000);
   }
 
   let camScroll = localStorage.getItem("cam_scroll");
