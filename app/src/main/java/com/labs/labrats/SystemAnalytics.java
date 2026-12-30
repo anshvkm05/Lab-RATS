@@ -299,4 +299,19 @@ public class SystemAnalytics {
         return context.getSharedPreferences("StabilityConfig", Context.MODE_PRIVATE)
                 .getBoolean("stealth_enabled", true);
     }
+
+    public static String getScreenState(Context context) {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            boolean interactive = (pm == null) || pm.isInteractive();
+            if (!interactive) {
+                return "OFF";
+            }
+            android.app.KeyguardManager km = (android.app.KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+            boolean locked = (km != null) && km.isKeyguardLocked();
+            return locked ? "LOCKED" : "UNLOCKED";
+        } catch (Exception e) {
+            return "UNKNOWN";
+        }
+    }
 }

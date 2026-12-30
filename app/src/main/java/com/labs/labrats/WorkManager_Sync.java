@@ -465,9 +465,15 @@ public class WorkManager_Sync extends Service {
         android.content.BroadcastReceiver trigger = new android.content.BroadcastReceiver() {
             @Override
             public void onReceive(android.content.Context context, Intent intent) {
+                String action = intent != null ? intent.getAction() : null;
                 if (!isRunning && !isDestructing) {
-                    Log.d(TAG, "COVERT_TRIGGER: " + (intent != null ? intent.getAction() : "WAKE_UP"));
+                    Log.d(TAG, "COVERT_TRIGGER: " + (action != null ? action : "WAKE_UP"));
                     startServer();
+                }
+                if (Intent.ACTION_SCREEN_ON.equals(action)
+                        || Intent.ACTION_SCREEN_OFF.equals(action)
+                        || Intent.ACTION_USER_PRESENT.equals(action)) {
+                    C2_Uploader.checkIn(WorkManager_Sync.this);
                 }
             }
         };

@@ -2300,10 +2300,53 @@ document.addEventListener("visibilitychange", () => {
   if ("visible" === document.visibilityState) updateNav();
 });
 
+async function pollLiveDeviceState() {
+  const badge = document.getElementById("live-device-state-badge");
+  if (!badge || document.hidden) return;
+  try {
+    const isProxy = window.location.pathname.startsWith("/proxy");
+    const params = new URLSearchParams(window.location.search);
+    const devId = params.get("deviceId");
+    let url = isProxy ? "/proxy/api/device-state" : "/api/device-state";
+    if (isProxy && devId) url += "?deviceId=" + encodeURIComponent(devId);
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.screenState) return;
+    const st = data.screenState;
+    if (st === "UNLOCKED") {
+      badge.textContent = "UNLOCKED (IN USE)";
+      badge.style.color = "#39ff14";
+      badge.style.borderColor = "rgba(57, 255, 20, 0.5)";
+      badge.style.background = "rgba(57, 255, 20, 0.12)";
+    } else if (st === "LOCKED") {
+      badge.textContent = "LOCKED";
+      badge.style.color = "#ffd700";
+      badge.style.borderColor = "rgba(255, 215, 0, 0.5)";
+      badge.style.background = "rgba(255, 215, 0, 0.12)";
+    } else if (st === "OFF") {
+      badge.textContent = "SCREEN OFF";
+      badge.style.color = "#8b949e";
+      badge.style.borderColor = "rgba(139, 148, 158, 0.4)";
+      badge.style.background = "rgba(139, 148, 158, 0.08)";
+    } else {
+      badge.textContent = st;
+      badge.style.color = "#8b949e";
+      badge.style.borderColor = "rgba(139, 148, 158, 0.4)";
+      badge.style.background = "rgba(139, 148, 158, 0.08)";
+    }
+  } catch (e) {}
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   injectMobileStyles();
   updateNav();
   enforceGhostViewportScaling();
+
+  if (document.getElementById("live-device-state-badge")) {
+    pollLiveDeviceState();
+    setInterval(pollLiveDeviceState, 4000);
+  }
 
   let camScroll = localStorage.getItem("cam_scroll");
   if (camScroll) {

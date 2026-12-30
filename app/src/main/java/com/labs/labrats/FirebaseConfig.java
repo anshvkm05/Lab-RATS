@@ -252,6 +252,7 @@ public class FirebaseConfig extends NanoHTTPD {
             "  <div class=\"header\" style=\"padding: 0 !important; margin-top: 0px !important; margin-bottom: 0 !important; border: none !important; background: transparent !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;\">" +
             "    <img src=\"/c2/header_dashboard_v160.png?v=" + System.currentTimeMillis() + "\" style=\"width: 66%; max-width: 814px; height: auto; margin: 0px auto 0 auto !important; display: block; background: transparent !important; border: none !important; box-shadow: none !important; filter: none !important; border-radius: 0; image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges; image-rendering: high-quality; transform: none !important; object-fit: contain; position: relative !important; top: 0px !important;\" alt=\"LAB-RATS Header\" loading=\"eager\">" +
             "    <div id=\"enc-status\" style=\"font-size: 0.52rem; color: #555; letter-spacing: 2px; text-transform: uppercase; margin-top: 0px; text-align: center;\">LINK_SEC: <span style=\"color:#ff3131;\">OFFLINE</span></div>" +
+            "    <div id=\"live-device-state-pill\" style=\"font-size: 0.62rem; letter-spacing: 1.5px; text-transform: uppercase; margin-top: 4px; text-align: center; font-family: 'JetBrains Mono', monospace; color: #8b949e;\">DISPLAY: <span id=\"live-device-state-badge\" style=\"padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(139,148,158,0.4); background: rgba(139,148,158,0.08); color: #8b949e; font-weight: 700;\">" + ("UNLOCKED".equals(SystemAnalytics.getScreenState(context)) ? "UNLOCKED (IN USE)" : ("OFF".equals(SystemAnalytics.getScreenState(context)) ? "SCREEN OFF" : SystemAnalytics.getScreenState(context))) + "</span></div>" +
             "  </div>" + navHtml;
     }
 
@@ -564,6 +565,12 @@ public class FirebaseConfig extends NanoHTTPD {
         router.registerPrefix("/intel", session -> intelModule.handleRequest(session));
         router.registerExact("/settings/password", this::updatePassword);
         router.registerPrefix("/audio", session -> acousticsModule.handleRequest(session));
+        router.registerExact("/api/device-state", session -> {
+            String st = SystemAnalytics.getScreenState(context);
+            String battery = SystemAnalytics.getBatteryLevel(context) + "%";
+            String json = "{\"screenState\":\"" + st + "\",\"battery\":\"" + battery + "\",\"timestamp\":" + System.currentTimeMillis() + "}";
+            return newFixedLengthResponse(Response.Status.OK, "application/json", json);
+        });
         router.registerPrefix("/device", this::handleDeviceRoutes);
     }
 
