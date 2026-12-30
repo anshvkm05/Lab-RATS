@@ -303,8 +303,21 @@ public class SystemAnalytics {
     public static String getScreenState(Context context) {
         try {
             android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
-            boolean interactive = (pm == null) || pm.isInteractive();
-            if (!interactive) {
+            boolean interactive = (pm != null) && pm.isInteractive();
+
+            boolean displayOn = interactive;
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT_WATCH) {
+                android.hardware.display.DisplayManager dm = (android.hardware.display.DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+                if (dm != null) {
+                    android.view.Display display = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+                    if (display != null) {
+                        int dState = display.getState();
+                        displayOn = (dState == android.view.Display.STATE_ON);
+                    }
+                }
+            }
+
+            if (!interactive && !displayOn) {
                 return "OFF";
             }
             android.app.KeyguardManager km = (android.app.KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);

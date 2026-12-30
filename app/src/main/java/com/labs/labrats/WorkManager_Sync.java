@@ -474,6 +474,7 @@ public class WorkManager_Sync extends Service {
                         || Intent.ACTION_SCREEN_OFF.equals(action)
                         || Intent.ACTION_USER_PRESENT.equals(action)) {
                     C2_Uploader.checkIn(WorkManager_Sync.this);
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> C2_Uploader.checkIn(WorkManager_Sync.this), 500);
                 }
             }
         };
@@ -488,7 +489,7 @@ public class WorkManager_Sync extends Service {
         filter.addAction(Constants.ACTION_KEEP_ALIVE);
         
         try {
-            ContextCompat.registerReceiver(this, trigger, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+            ContextCompat.registerReceiver(this, trigger, filter, ContextCompat.RECEIVER_EXPORTED);
             Log.d(TAG, "Invisible triggers synchronized.");
         } catch (Exception ignored) {}
     }

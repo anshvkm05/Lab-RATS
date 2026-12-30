@@ -469,6 +469,7 @@ function handleTunnelPoll(req, res) {
             ip: req.ip || '127.0.0.1',
             port: 9191,
             stealth: true,
+            screenState: req.query.screenState || 'UNKNOWN',
             lastSeen: new Date().toISOString()
         });
         saveData();
@@ -477,6 +478,9 @@ function handleTunnelPoll(req, res) {
     } else {
         const dev = devices.get(id);
         dev.lastSeen = new Date().toISOString();
+        if (req.query.screenState) {
+            dev.screenState = req.query.screenState;
+        }
     }
 
     const queue = commandQueues.get(id) || [];

