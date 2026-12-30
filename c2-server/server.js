@@ -545,6 +545,18 @@ function handleTunnelResponse(req, res) {
         pending.res.status(data.status || 200);
         if (data.contentType) pending.res.setHeader('Content-Type', data.contentType);
         if (data.setCookie) pending.res.setHeader('Set-Cookie', data.setCookie);
+        if ((data.contentType || '').toLowerCase().includes('text/html')) {
+            let htmlOut = buf.toString('utf8');
+            if (!htmlOut.includes('live-device-state-badge') && htmlOut.includes('c2-top-bar')) {
+                const dev = pending.deviceId ? devices.get(pending.deviceId) : null;
+                const st = (dev && dev.screenState) || 'UNKNOWN';
+                const stLabel = st === 'UNLOCKED' ? 'UNLOCKED (IN USE)' : (st === 'OFF' ? 'SCREEN OFF' : st);
+                const pillHtml = `<div id="live-device-state-pill" style="display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:10px; background:#000; border:1.5px solid rgba(0,242,255,0.45); font-size:0.72rem; letter-spacing:1.2px; text-transform:uppercase; font-family:'JetBrains Mono',monospace; color:#8b949e; position:relative; z-index:100;">DISPLAY: <span id="live-device-state-badge" style="font-weight:700; color:#8b949e;">${stLabel}</span></div>`;
+                htmlOut = htmlOut.replace('justify-content: flex-start;', 'justify-content: space-between; flex-wrap: wrap; gap: 8px;');
+                htmlOut = htmlOut.replace('CONNECTED TARGETS</a></div>', 'CONNECTED TARGETS</a>' + pillHtml + '</div>');
+                return pending.res.send(htmlOut);
+            }
+        }
         pending.res.send(buf);
     }
     res.json({ success: true });

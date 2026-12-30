@@ -2303,43 +2303,58 @@ document.addEventListener("visibilitychange", () => {
 function ensureLiveDeviceStateBadge() {
   let badge = document.getElementById("live-device-state-badge");
   if (badge) return badge;
-  const header = document.querySelector(".header");
-  if (!header || document.getElementById("c2-active-targets-count")) return null;
+  if (document.getElementById("c2-active-targets-count")) return null;
+  const topBar = document.querySelector(".c2-top-bar");
+  const nav = document.querySelector(".nav");
+  if (!topBar && !nav) return null;
   const pill = document.createElement("div");
   pill.id = "live-device-state-pill";
-  pill.style.cssText = "font-size: 0.62rem; letter-spacing: 1.5px; text-transform: uppercase; margin-top: 4px; text-align: center; font-family: 'JetBrains Mono', monospace; color: #8b949e;";
-  pill.innerHTML = 'DISPLAY: <span id="live-device-state-badge" style="padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(139,148,158,0.4); background: rgba(139,148,158,0.08); color: #8b949e; font-weight: 700;">SYNCING...</span>';
-  const encStatus = document.getElementById("enc-status");
-  if (encStatus && encStatus.parentNode === header) {
-    encStatus.insertAdjacentElement("afterend", pill);
+  pill.style.cssText = "display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:10px; background:#000; border:1.5px solid rgba(0,242,255,0.45); font-size:0.72rem; letter-spacing:1.2px; text-transform:uppercase; font-family:'JetBrains Mono',monospace; color:#8b949e; position:relative; z-index:100;";
+  pill.innerHTML = 'DISPLAY: <span id="live-device-state-badge" style="font-weight:700; color:#8b949e;">SYNCING...</span>';
+  if (topBar) {
+    topBar.style.justifyContent = "space-between";
+    topBar.style.flexWrap = "wrap";
+    topBar.style.gap = "8px";
+    topBar.appendChild(pill);
   } else {
-    header.appendChild(pill);
+    const navCard = nav.closest(".card") || nav;
+    pill.style.margin = "0 auto 10px auto";
+    navCard.parentNode.insertBefore(pill, navCard);
   }
   return document.getElementById("live-device-state-badge");
 }
 
 function applyLiveDeviceStateBadge(badge, st) {
   if (!badge || !st) return;
+  const pill = document.getElementById("live-device-state-pill");
   if (st === "UNLOCKED") {
     badge.textContent = "UNLOCKED (IN USE)";
     badge.style.color = "#39ff14";
-    badge.style.borderColor = "rgba(57, 255, 20, 0.5)";
-    badge.style.background = "rgba(57, 255, 20, 0.12)";
+    if (pill) {
+      pill.style.borderColor = "rgba(57, 255, 20, 0.65)";
+      pill.style.boxShadow = "0 0 14px rgba(57, 255, 20, 0.18)";
+    }
   } else if (st === "LOCKED") {
     badge.textContent = "LOCKED";
     badge.style.color = "#ffd700";
-    badge.style.borderColor = "rgba(255, 215, 0, 0.5)";
-    badge.style.background = "rgba(255, 215, 0, 0.12)";
+    if (pill) {
+      pill.style.borderColor = "rgba(255, 215, 0, 0.65)";
+      pill.style.boxShadow = "0 0 14px rgba(255, 215, 0, 0.15)";
+    }
   } else if (st === "OFF") {
     badge.textContent = "SCREEN OFF";
     badge.style.color = "#8b949e";
-    badge.style.borderColor = "rgba(139, 148, 158, 0.4)";
-    badge.style.background = "rgba(139, 148, 158, 0.08)";
+    if (pill) {
+      pill.style.borderColor = "rgba(139, 148, 158, 0.45)";
+      pill.style.boxShadow = "none";
+    }
   } else {
     badge.textContent = st;
     badge.style.color = "#8b949e";
-    badge.style.borderColor = "rgba(139, 148, 158, 0.4)";
-    badge.style.background = "rgba(139, 148, 158, 0.08)";
+    if (pill) {
+      pill.style.borderColor = "rgba(139, 148, 158, 0.45)";
+      pill.style.boxShadow = "none";
+    }
   }
 }
 
